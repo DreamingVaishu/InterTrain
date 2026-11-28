@@ -12,16 +12,13 @@ import {
   Calendar,
   ChevronDown,
   CheckCircle2,
-  AlertTriangle,
   ArrowRight,
-  Target,
   Lightbulb,
   Boxes,
   Database,
   Palette,
-  Sparkles,
 } from 'lucide-react';
-import { HistoryFolder, AttemptReview } from '../types';
+import { HistoryFolder } from '../types';
 import { RobotAssistant } from '../components/RobotAssistant';
 
 interface AnalyticsViewProps {
@@ -39,6 +36,7 @@ interface FlattenedSession {
   folderTitle: string;
   attemptNumber: number;
   date: string;
+  timestamp?: number;
   duration: string;
   overallScore: number;
   technicalAccuracy: number;
@@ -68,16 +66,17 @@ export function AnalyticsView({
           folderTitle: attempt.role || folder.title,
           attemptNumber: attempt.attemptNumber,
           date: attempt.date,
+          timestamp: attempt.timestamp,
           duration: attempt.duration || '20 mins',
-          overallScore: attempt.metrics?.overallScore ?? 75,
-          technicalAccuracy: attempt.metrics?.technicalAccuracy ?? 80,
-          confidence: attempt.metrics?.confidence ?? 78,
-          conciseness: attempt.metrics?.conciseness ?? 75,
+          overallScore: attempt.metrics?.overallScore ?? 0,
+          technicalAccuracy: attempt.metrics?.technicalAccuracy ?? 0,
+          confidence: attempt.metrics?.confidence ?? 0,
+          conciseness: attempt.metrics?.conciseness ?? 0,
         });
       });
     });
 
-    // Approximate chronological order (earliest to latest for graph plotting)
+    // Fallback chronological order for seed dates without timestamps
     const dateScores: Record<string, number> = {
       '8 Sep 2026': 1,
       '12 Sep 2026': 2,
@@ -94,6 +93,11 @@ export function AnalyticsView({
     };
 
     return list.sort((a, b) => {
+      if (typeof a.timestamp === 'number' && typeof b.timestamp === 'number') {
+        return a.timestamp - b.timestamp;
+      }
+      if (typeof a.timestamp === 'number') return 1;
+      if (typeof b.timestamp === 'number') return -1;
       const valA = dateScores[a.date] ?? 5;
       const valB = dateScores[b.date] ?? 5;
       return valA - valB;
@@ -120,36 +124,48 @@ export function AnalyticsView({
   }, [folders]);
 
   const avgOverallScore = useMemo(() => {
-    if (!allSessions.length) return 85;
+    if (!allSessions.length) return 0;
     return Math.round(
       allSessions.reduce((acc, s) => acc + s.overallScore, 0) / allSessions.length
     );
   }, [allSessions]);
 
   const avgTechnical = useMemo(() => {
-    if (!allSessions.length) return 85;
+    if (!allSessions.length) return 0;
     return Math.round(
       allSessions.reduce((acc, s) => acc + s.technicalAccuracy, 0) / allSessions.length
     );
   }, [allSessions]);
 
   const avgConfidence = useMemo(() => {
-    if (!allSessions.length) return 82;
+    if (!allSessions.length) return 0;
     return Math.round(
       allSessions.reduce((acc, s) => acc + s.confidence, 0) / allSessions.length
     );
   }, [allSessions]);
 
   const avgConciseness = useMemo(() => {
-    if (!allSessions.length) return 80;
+    if (!allSessions.length) return 0;
     return Math.round(
       allSessions.reduce((acc, s) => acc + s.conciseness, 0) / allSessions.length
     );
   }, [allSessions]);
 
   // Derived Skills
-  const avgProblemSolving = Math.min(99, Math.round(avgTechnical * 0.7 + avgOverallScore * 0.3 - 1));
-  const avgCommunication = Math.min(99, Math.round(avgConfidence * 0.6 + avgConciseness * 0.4 - 3));
+  const avgProblemSolving = !allSessions.length
+    ? 0
+    : Math.min(99, Math.max(0, Math.round(avgTechnical * 0.7 + avgOverallScore * 0.3 - 1)));
+  const avgCommunication = !allSessions.length
+    ? 0
+    : Math.min(99, Math.max(0, Math.round(avgConfidence * 0.6 + avgConciseness * 0.4 - 3)));
+
+  // Sessions from last 7 days (approximate — based on date strings containing "Today" or recent markers)
+  const sessionsThisWeek = useMemo(() => {
+    const recentMarkers = ['Today', 'Yesterday', '1 day ago', '2 days ago', '3 days ago', '4 days ago', '5 days ago', '6 days ago'];
+    return allSessions.filter((s) =>
+      recentMarkers.some((m) => s.date.toLowerCase().includes(m.toLowerCase()))
+    ).length;
+  }, [allSessions]);
 
   // Determine Strongest Domain
   const strongestDomain = useMemo(() => {
@@ -376,7 +392,7 @@ export function AnalyticsView({
               </p>
               <div className="flex items-center gap-1.5 mt-2 text-xs font-semibold text-blue-600">
                 <TrendingUp className="w-3.5 h-3.5" />
-                <span>+4 this week</span>
+                <span>{sessionsThisWeek > 0 ? `+${sessionsThisWeek} this week` : 'Keep practising!'}</span>
               </div>
             </div>
           </div>
@@ -407,7 +423,7 @@ export function AnalyticsView({
                 {avgOverallScore}%
               </p>
               <p className="text-xs font-medium text-slate-500 mt-2">
-                Rank: <span className="font-bold text-slate-700">Top 15%</span>
+                Based on <span className="font-bold text-slate-700">{totalRounds} session{totalRounds !== 1 ? 's' : ''}</span> recorded
               </p>
             </div>
           </div>
@@ -741,17 +757,25 @@ export function AnalyticsView({
               <ul className="space-y-3">
                 <li className="flex items-start gap-2.5 text-xs text-slate-700 leading-snug">
                   <CheckCircle2 className="w-4 h-4 text-emerald-600 fill-emerald-100 shrink-0 mt-0.5" />
-                  <span className="font-medium">Strong understanding of core concepts</span>
+                  <span className="font-medium">
+                    Strongest domain: <strong>{strongestDomain}</strong> — keep building on it
+                  </span>
                 </li>
 
                 <li className="flex items-start gap-2.5 text-xs text-slate-700 leading-snug">
                   <CheckCircle2 className="w-4 h-4 text-emerald-600 fill-emerald-100 shrink-0 mt-0.5" />
-                  <span className="font-medium">Good problem-solving approach</span>
+                  <span className="font-medium">
+                    Technical accuracy averaging <strong>{avgTechnical}%</strong> across all sessions
+                  </span>
                 </li>
 
                 <li className="flex items-start gap-2.5 text-xs text-slate-700 leading-snug">
                   <CheckCircle2 className="w-4 h-4 text-emerald-600 fill-emerald-100 shrink-0 mt-0.5" />
-                  <span className="font-medium">Consistent improvement in recent attempts</span>
+                  <span className="font-medium">
+                    {allSessions.length > 1
+                      ? `Completed ${totalRounds} practice round${totalRounds !== 1 ? 's' : ''} — consistency is building`
+                      : 'Start more sessions to see your improvement trend'}
+                  </span>
                 </li>
 
                 <li className="flex items-start gap-2.5 text-xs text-slate-700 leading-snug">
@@ -759,7 +783,9 @@ export function AnalyticsView({
                     !
                   </div>
                   <span className="font-medium text-slate-800">
-                    Focus more on real-world examples and communication
+                    {avgCommunication < avgTechnical
+                      ? 'Communication lags behind technical skills — focus on verbal clarity'
+                      : 'Keep applying real-world examples to sharpen your answers'}
                   </span>
                 </li>
               </ul>

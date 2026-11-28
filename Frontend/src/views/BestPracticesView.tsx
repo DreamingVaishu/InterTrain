@@ -1,4 +1,4 @@
-import { BookOpen, CheckCircle2, ShieldAlert, Sparkles, MessageSquare, Code2, Compass } from 'lucide-react';
+import { CheckCircle2 } from 'lucide-react';
 
 export function BestPracticesView({ onStartPractice }: { onStartPractice: () => void }) {
   const guides = [

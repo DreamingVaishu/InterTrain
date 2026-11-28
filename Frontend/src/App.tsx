@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { Menu } from 'lucide-react';
-import { NavTab, HistoryFolder, PracticeTrack, QuestionResponse, AttemptReview, InterviewConfig } from './types';
+import { NavTab, HistoryFolder, PracticeTrack, QuestionResponse, AttemptReview, InterviewConfig, SpeechAnalytics, VisionAnalytics } from './types';
 import { INITIAL_FOLDERS, PRACTICE_TRACKS } from './data/mockData';
 import { Sidebar } from './components/Sidebar';
 import { HomeView } from './views/HomeView';
@@ -15,7 +15,7 @@ import { SettingsModal } from './components/SettingsModal';
 import { ProfileView } from './views/ProfileView';
 import LoginPage, { UserAuthData } from './views/auth/LoginPage';
 import { generateSessionId, extractSessionIdFromUrl } from './utils/session';
-import type { InterviewEvaluation } from './services/liveInterview';
+import { getLiveInterviewSection, type InterviewEvaluation } from './services/liveInterview';
 
 export default function App() {
   const [currentUser, setCurrentUser] = useState<UserAuthData | null>(() => {
@@ -39,7 +39,7 @@ export default function App() {
   // Track the active 19-digit Section/Session ID for backend integration (e.g. 2567837851963606030)
   const [activeSessionId, setActiveSessionId] = useState<string | null>(() => extractSessionIdFromUrl());
 
-  // Configuration selected in setup view (difficulty, camera & mic access)
+  // Configuration selected in setup view (camera & mic access)
   const [interviewConfig, setInterviewConfig] = useState<InterviewConfig | null>(null);
 
   const [currentTab, setCurrentTab] = useState<NavTab>(() => {
@@ -70,6 +70,7 @@ export default function App() {
   const [selectedFolderId, setSelectedFolderId] = useState<string>('devops');
   const [selectedAttemptNumber, setSelectedAttemptNumber] = useState<number | undefined>(undefined);
   const [selectedHistoryId, setSelectedHistoryId] = useState<string | null>(null);
+  const [selectedBackendFolder, setSelectedBackendFolder] = useState<HistoryFolder | null>(null);
   const [activeTrack, setActiveTrack] = useState<PracticeTrack>(PRACTICE_TRACKS[0]);
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
@@ -179,14 +180,86 @@ export default function App() {
 
   // Navigate to folder review or specific attempt
   const handleSelectFolder = (folderId: string, attemptNumber?: number, historyId?: string) => {
+    setSelectedBackendFolder(null);
     setSelectedFolderId(folderId);
     setSelectedAttemptNumber(attemptNumber);
     setSelectedHistoryId(historyId || (attemptNumber !== undefined ? `attempt-${folderId}-${attemptNumber}` : `folder-${folderId}`));
     setCurrentTab('review');
   };
 
+  // Load a recorded live interview session JSON directly from the backend
+  const handleSelectBackendSession = async (sectionId: string, historyId: string) => {
+    try {
+      const detail = await getLiveInterviewSection(sectionId);
+      const parsedDate = detail.started_at
+        ? new Date(detail.started_at).toLocaleDateString('en-US', {
+            month: 'short',
+            day: 'numeric',
+            year: 'numeric',
+          })
+        : 'Recorded';
+
+      const questions: QuestionResponse[] = (detail.rounds || []).map((entry, idx) => ({
+        id: String(entry.round ?? idx + 1),
+        question: entry.question || `Round ${idx + 1}`,
+        response:
+          entry.answer ||
+          entry.explanation ||
+          (entry.type === 'coding' && detail.code_submission?.code
+            ? `Submitted ${detail.code_submission.language || 'code'} solution.`
+            : 'No response recorded.'),
+        feedback: entry.explanation || 'Recorded live session response.',
+        score: detail.final_result?.overall_score ?? 0,
+      }));
+
+      const attempt: AttemptReview = {
+        attemptNumber: 1,
+        date: parsedDate,
+        timestamp: detail.started_at ? Date.parse(detail.started_at) || Date.now() : Date.now(),
+        sectionId: detail.section_id,
+        duration: `~${Math.max(1, (detail.rounds?.length || detail.current_round || 1) * 4)} mins`,
+        role: detail.subject,
+        title: detail.subject,
+        questions,
+        finalSummary:
+          detail.final_result?.summary ||
+          'Recorded live interview session loaded from backend storage.',
+        tips: detail.final_result?.improvements?.length
+          ? detail.final_result.improvements
+          : ['Review question responses and practice structured technical explanations.'],
+        strengths: detail.final_result?.strengths,
+        metrics: {
+          confidence: detail.final_result?.communication ?? 0,
+          technicalAccuracy: detail.final_result?.technical_accuracy ?? 0,
+          conciseness: detail.final_result?.conciseness ?? 0,
+          overallScore: detail.final_result?.overall_score ?? 0,
+        },
+        speechAnalytics: detail.speech_analytics || detail.final_result?.speech_analytics,
+        visionAnalytics: detail.vision_analytics || detail.final_result?.vision_analytics,
+        codeProblem: detail.coding_problem || undefined,
+        codeReview: detail.code_review || undefined,
+        code: detail.code_submission?.code,
+        language: detail.code_submission?.language,
+      };
+
+      setSelectedBackendFolder({
+        id: `backend-${detail.section_id}`,
+        title: detail.subject,
+        count: 1,
+        description: `Recorded session (${detail.section_id})`,
+        attempts: [attempt],
+      });
+      setSelectedAttemptNumber(1);
+      setSelectedHistoryId(historyId);
+      setCurrentTab('review');
+    } catch (err) {
+      console.error('Failed to load backend session:', err);
+    }
+  };
+
   // Launch interview setup stage before starting practice
   const handleStartPracticeTrack = (track: PracticeTrack) => {
+    setSelectedBackendFolder(null);
     const newSessionId = generateSessionId();
     setActiveTrack(track);
     setActiveSessionId(newSessionId);
@@ -196,6 +269,7 @@ export default function App() {
 
   // Start again from review screen with new unique 19-digit section ID in URL
   const handleStartAgain = (folderTitle: string) => {
+    setSelectedBackendFolder(null);
     const matchedTrack =
       PRACTICE_TRACKS.find(
         (t) => t.title.toLowerCase().includes(folderTitle.toLowerCase()) ||
@@ -220,8 +294,11 @@ export default function App() {
     evaluation?: InterviewEvaluation;
     codeProblem?: NonNullable<InterviewEvaluation['coding_problem']>;
     codeReview?: NonNullable<InterviewEvaluation['code_review']>;
+    visionSummary?: VisionAnalytics;
+    speechSummary?: SpeechAnalytics;
   }) => {
     // Reset section URL when session concludes
+    setSelectedBackendFolder(null);
     setActiveSessionId(null);
     window.history.pushState(null, '', '/');
 
@@ -229,62 +306,98 @@ export default function App() {
     const folderId = completedSession.track.id.includes('devops')
       ? 'devops'
       : completedSession.track.id.includes('ai')
-        ? 'devops' // or add new
+        ? 'ai-ml'
         : completedSession.track.id.includes('data')
           ? 'data-manager'
           : completedSession.track.id.includes('backend')
             ? 'backend'
             : 'ui-ux';
 
-    const targetFolder = folders.find((f) => f.id === folderId) || folders[0];
-    const newAttemptNumber = targetFolder.attempts.length + 1;
+    const existingFolder = folders.find((f) => f.id === folderId);
+    const targetTitle = existingFolder?.title || completedSession.track.title;
+    const newAttemptNumber = existingFolder ? existingFolder.attempts.length + 1 : 1;
+
+    const visionAnalytics =
+      completedSession.visionSummary && completedSession.visionSummary.framesAnalyzed > 0
+        ? completedSession.visionSummary
+        : completedSession.evaluation?.vision_analytics;
+    const speechAnalytics =
+      completedSession.speechSummary && completedSession.speechSummary.totalWords > 0
+        ? completedSession.speechSummary
+        : completedSession.evaluation?.speech_analytics;
+
+    const observedVisionConf =
+      visionAnalytics && visionAnalytics.framesAnalyzed > 0
+        ? visionAnalytics.avgConfidence
+        : undefined;
+    const evalComm = completedSession.evaluation?.communication;
+    const finalConfidence =
+      observedVisionConf !== undefined && evalComm !== undefined
+        ? Math.round(observedVisionConf * 0.5 + evalComm * 0.5)
+        : evalComm ?? observedVisionConf ?? 0;
 
     const newAttempt: AttemptReview = {
       attemptNumber: newAttemptNumber,
       date: 'Today',
+      timestamp: Date.now(),
+      sectionId: completedSession.sessionId,
       duration: completedSession.duration,
       role: completedSession.track.title,
-      title: targetFolder.title,
+      title: targetTitle,
       questions: completedSession.questions,
       finalSummary:
         completedSession.evaluation?.summary ||
-        (newAttemptNumber > 1
-          ? 'Strong technical agility demonstrated! Clear explanations on algorithmic trade-offs and code structure.'
-          : 'Good foundation with room for improvement in verbal brevity and STAR method structuring.'),
+        'Session completed. Review your transcript and metrics below.',
       tips:
         completedSession.evaluation?.improvements?.length
           ? completedSession.evaluation.improvements
           : [
             'State concrete execution metrics before walking through architecture.',
             'Keep verbal cadence steady and confident when handling edge cases.',
-            'Well done on the code syntax and test validation pass.',
           ],
+      strengths: completedSession.evaluation?.strengths,
       metrics: {
-        confidence: completedSession.evaluation?.communication ?? Math.min(95, 75 + newAttemptNumber * 5),
-        technicalAccuracy: completedSession.evaluation?.technical_accuracy ?? 88,
-        conciseness: completedSession.evaluation?.conciseness ?? 82,
-        overallScore: completedSession.evaluation?.overall_score ?? Math.min(96, 80 + newAttemptNumber * 4),
+        confidence: finalConfidence,
+        technicalAccuracy: completedSession.evaluation?.technical_accuracy ?? 0,
+        conciseness: completedSession.evaluation?.conciseness ?? 0,
+        overallScore: completedSession.evaluation?.overall_score ?? 0,
       },
+      visionAnalytics,
+      speechAnalytics,
       codeProblem: completedSession.codeProblem,
       codeReview: completedSession.codeReview,
       code: completedSession.code,
       language: completedSession.language,
     };
 
-    setFolders((prevFolders) =>
-      prevFolders.map((f) => {
-        if (f.id === targetFolder.id) {
-          return {
-            ...f,
-            count: f.count + 1,
-            attempts: [newAttempt, ...f.attempts],
-          };
-        }
-        return f;
-      })
-    );
+    setFolders((prevFolders) => {
+      const exists = prevFolders.some((f) => f.id === folderId);
+      if (!exists) {
+        return [
+          ...prevFolders,
+          {
+            id: folderId,
+            title: completedSession.track.title,
+            count: 1,
+            description: completedSession.track.description,
+            attempts: [newAttempt],
+          },
+        ];
+      }
+      return prevFolders.map((f) =>
+        f.id === folderId
+          ? {
+              ...f,
+              count: f.count + 1,
+              attempts: [newAttempt, ...f.attempts],
+            }
+          : f
+      );
+    });
 
-    setSelectedFolderId(targetFolder.id);
+    setSelectedFolderId(folderId);
+    setSelectedAttemptNumber(newAttemptNumber);
+    setSelectedHistoryId(`attempt-${folderId}-${newAttemptNumber}`);
     setCurrentTab('review');
   };
 
@@ -308,10 +421,9 @@ export default function App() {
       <LivePracticeView
         track={activeTrack}
         sessionId={activeSessionId || undefined}
-        difficulty={interviewConfig?.difficulty}
         initialCameraOn={interviewConfig?.isCameraEnabled}
         initialMicMuted={interviewConfig ? !interviewConfig.isMicEnabled : false}
-        userName={currentUser?.name || 'Billu Badmash'}
+        userName={currentUser?.name || 'Candidate'}
         onEndSession={handleEndLiveSession}
         onExit={() => {
           setActiveSessionId(null);
@@ -354,6 +466,7 @@ export default function App() {
           currentTab={currentTab}
           onSelectTab={(tab) => {
             if (tab !== 'review') {
+              setSelectedBackendFolder(null);
               setSelectedHistoryId(null);
               setSelectedAttemptNumber(undefined);
             }
@@ -363,6 +476,7 @@ export default function App() {
           selectedFolderId={currentTab === 'review' ? selectedFolderId : undefined}
           selectedHistoryId={currentTab === 'review' ? selectedHistoryId : null}
           onSelectFolder={handleSelectFolder}
+          onSelectBackendSession={handleSelectBackendSession}
           onOpenSettings={() => setCurrentTab('settings')}
           isMobileOpen={isMobileSidebarOpen}
           onCloseMobile={() => setIsMobileSidebarOpen(false)}
@@ -423,7 +537,7 @@ export default function App() {
 
           {currentTab === 'review' && (
             <AttemptReviewView
-              folder={selectedFolder}
+              folder={selectedBackendFolder || selectedFolder}
               initialAttemptNumber={selectedAttemptNumber}
               onBack={() => setCurrentTab('home')}
               onStartAgain={handleStartAgain}

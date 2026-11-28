@@ -23,7 +23,9 @@ import {
   Copy,
   Check,
   Clock,
-  Award,
+  Mic,
+  Eye,
+  Activity,
   Layers,
   Flame,
   CheckCheck,
@@ -577,6 +579,246 @@ export function AttemptReviewView({
           </div>
         </div>
 
+        {/* ── PRACTICAL CODING REVIEW CARD (Shown when session includes code submission) ── */}
+        {(currentAttempt.codeReview || currentAttempt.code) && (
+          <div className="bg-white rounded-3xl p-6 sm:p-7 border border-slate-200/80 shadow-xs space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-100">
+              <div className="flex items-center gap-3">
+                <div className="w-9 h-9 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center border border-blue-100/80 shrink-0">
+                  <Code2 className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="text-base font-bold text-slate-900">Practical Coding Evaluation</h3>
+                  <p className="text-xs text-slate-500">
+                    Submitted in <span className="font-semibold text-slate-700 uppercase">{currentAttempt.language || currentAttempt.codeProblem?.language || 'python'}</span>
+                  </p>
+                </div>
+              </div>
+
+              {currentAttempt.codeReview && (
+                <div className="flex items-center gap-2.5">
+                  <span
+                    className={`px-3 py-1 rounded-full text-xs font-bold border ${
+                      currentAttempt.codeReview.verdict === 'Accepted'
+                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                        : 'bg-amber-50 text-amber-700 border-amber-200'
+                    }`}
+                  >
+                    {currentAttempt.codeReview.verdict}
+                  </span>
+                  <span className="px-3 py-1 rounded-full text-xs font-extrabold bg-blue-50 text-blue-700 border border-blue-200">
+                    {currentAttempt.codeReview.score}/100
+                  </span>
+                  <span className="px-2.5 py-1 rounded-full text-xs font-semibold bg-slate-100 text-slate-700 border border-slate-200">
+                    {currentAttempt.codeReview.tests_passed}/{currentAttempt.codeReview.tests_total} Tests Passed
+                  </span>
+                </div>
+              )}
+            </div>
+
+            {currentAttempt.codeProblem?.question && (
+              <div className="bg-slate-50 rounded-2xl p-4 border border-slate-200/80 space-y-1">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Problem Prompt</span>
+                <p className="text-xs text-slate-700 leading-relaxed whitespace-pre-wrap">
+                  {currentAttempt.codeProblem.question}
+                </p>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+              {currentAttempt.code && (
+                <div className="lg:col-span-7 bg-[#0B0F19] rounded-2xl p-4 border border-slate-800 overflow-x-auto">
+                  <span className="text-[10px] font-mono uppercase tracking-wider text-slate-400 block mb-2">
+                    Your Submitted Code
+                  </span>
+                  <pre className="text-xs font-mono text-emerald-300 whitespace-pre overflow-x-auto leading-relaxed">
+                    {currentAttempt.code}
+                  </pre>
+                </div>
+              )}
+
+              {currentAttempt.codeReview && (
+                <div className={`${currentAttempt.code ? 'lg:col-span-5' : 'lg:col-span-12'} space-y-3`}>
+                  <p className="text-xs text-slate-700 leading-relaxed">{currentAttempt.codeReview.summary}</p>
+                  <div className="grid grid-cols-2 gap-2.5 text-xs">
+                    <div className="bg-slate-50 rounded-xl p-2.5 border border-slate-200">
+                      <span className="text-[10px] font-bold uppercase text-slate-400 block">Time Complexity</span>
+                      <span className="font-mono font-bold text-slate-800">{currentAttempt.codeReview.time_complexity}</span>
+                    </div>
+                    <div className="bg-slate-50 rounded-xl p-2.5 border border-slate-200">
+                      <span className="text-[10px] font-bold uppercase text-slate-400 block">Space Complexity</span>
+                      <span className="font-mono font-bold text-slate-800">{currentAttempt.codeReview.space_complexity}</span>
+                    </div>
+                  </div>
+                  {currentAttempt.codeReview.strengths?.length > 0 && (
+                    <div className="space-y-1">
+                      <span className="text-[11px] font-bold text-emerald-700">Strengths</span>
+                      <ul className="space-y-1 text-xs text-slate-600 list-disc pl-4">
+                        {currentAttempt.codeReview.strengths.map((s, i) => (
+                          <li key={i}>{s}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                  {currentAttempt.codeReview.improvements?.length > 0 && (
+                    <div className="space-y-1">
+                      <span className="text-[11px] font-bold text-amber-700">Improvements</span>
+                      <ul className="space-y-1 text-xs text-slate-600 list-disc pl-4">
+                        {currentAttempt.codeReview.improvements.map((s, i) => (
+                          <li key={i}>{s}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* ── OBSERVABLE SPEECH & BEHAVIOURAL INDICATORS CARD ──────────────── */}
+        {((currentAttempt.speechAnalytics && currentAttempt.speechAnalytics.totalWords > 0) ||
+          (currentAttempt.visionAnalytics && currentAttempt.visionAnalytics.framesAnalyzed > 0)) && (
+          <div className="bg-white rounded-3xl p-6 sm:p-7 border border-slate-200/80 shadow-xs space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-100">
+              <div className="flex items-center gap-3">
+                <div className="w-9 h-9 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center border border-indigo-100/80 shrink-0">
+                  <Activity className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="text-base font-bold text-slate-900">
+                    Observable Speech &amp; Behavioural Indicators
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    Measured telemetry during spoken responses — observable delivery metrics only, not clinical or psychological diagnoses.
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              {currentAttempt.speechAnalytics && currentAttempt.speechAnalytics.totalWords > 0 && (
+                <div className="rounded-2xl bg-slate-50/80 border border-slate-200/80 p-5 space-y-4">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <Mic className="w-4 h-4 text-blue-600" />
+                      <h4 className="text-sm font-bold text-slate-900">Speech Pattern &amp; Fluency</h4>
+                    </div>
+                    <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200">
+                      {currentAttempt.speechAnalytics.totalWords} words
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="bg-white rounded-xl p-3 border border-slate-200/80">
+                      <span className="text-[11px] font-semibold text-slate-500 block">Speaking Pace</span>
+                      <span className="text-lg font-extrabold text-slate-900">
+                        {currentAttempt.speechAnalytics.averageWpm} <span className="text-xs font-semibold text-slate-500">WPM</span>
+                      </span>
+                    </div>
+                    <div className="bg-white rounded-xl p-3 border border-slate-200/80">
+                      <span className="text-[11px] font-semibold text-slate-500 block">Fluency Score</span>
+                      <span className="text-lg font-extrabold text-emerald-600">
+                        {currentAttempt.speechAnalytics.fluencyScore}%
+                      </span>
+                    </div>
+                    <div className="bg-white rounded-xl p-3 border border-slate-200/80">
+                      <span className="text-[11px] font-semibold text-slate-500 block">Filler Words</span>
+                      <span className="text-lg font-extrabold text-slate-900">
+                        {currentAttempt.speechAnalytics.fillerCount}{' '}
+                        <span className="text-xs font-medium text-slate-500">
+                          ({currentAttempt.speechAnalytics.fillerRatePercent}%)
+                        </span>
+                      </span>
+                    </div>
+                    <div className="bg-white rounded-xl p-3 border border-slate-200/80">
+                      <span className="text-[11px] font-semibold text-slate-500 block">Pauses (&ge;1.2s)</span>
+                      <span className="text-lg font-extrabold text-slate-900">
+                        {currentAttempt.speechAnalytics.pauseCount}{' '}
+                        <span className="text-xs font-medium text-slate-500">
+                          (max {currentAttempt.speechAnalytics.longestPauseSec}s)
+                        </span>
+                      </span>
+                    </div>
+                  </div>
+
+                  {Object.keys(currentAttempt.speechAnalytics.fillerBreakdown || {}).length > 0 && (
+                    <div className="space-y-1.5">
+                      <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                        Observed Filler Frequency
+                      </span>
+                      <div className="flex flex-wrap gap-1.5">
+                        {(Object.entries(currentAttempt.speechAnalytics.fillerBreakdown || {}) as Array<[string, number]>)
+                          .sort((a, b) => Number(b[1]) - Number(a[1]))
+                          .map(([word, count]) => (
+                            <span
+                              key={word}
+                              className="px-2.5 py-1 rounded-full bg-white border border-amber-200 text-amber-800 text-xs font-semibold"
+                            >
+                              "{word}" ×{String(count)}
+                            </span>
+                          ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {currentAttempt.visionAnalytics && currentAttempt.visionAnalytics.framesAnalyzed > 0 && (
+                <div className="rounded-2xl bg-slate-50/80 border border-slate-200/80 p-5 space-y-4">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <Eye className="w-4 h-4 text-emerald-600" />
+                      <h4 className="text-sm font-bold text-slate-900">Observed Vision &amp; Posture</h4>
+                    </div>
+                    <span className="text-xs font-semibold text-slate-500">
+                      {currentAttempt.visionAnalytics.framesAnalyzed} frames analyzed
+                    </span>
+                  </div>
+
+                  <div className="space-y-3">
+                    {[
+                      {
+                        label: 'Observed Confidence Index',
+                        value: currentAttempt.visionAnalytics.avgConfidence,
+                        barClass: 'bg-blue-600',
+                      },
+                      {
+                        label: 'Screen / Lens Eye Contact',
+                        value: currentAttempt.visionAnalytics.avgEyeContact,
+                        barClass: 'bg-emerald-500',
+                      },
+                      {
+                        label: 'Gaze & Head Focus',
+                        value: currentAttempt.visionAnalytics.avgFocus,
+                        barClass: 'bg-sky-500',
+                      },
+                      {
+                        label: 'Posture Stability',
+                        value: currentAttempt.visionAnalytics.avgPosture,
+                        barClass: 'bg-indigo-500',
+                      },
+                    ].map((metric) => (
+                      <div key={metric.label} className="space-y-1">
+                        <div className="flex items-center justify-between text-xs">
+                          <span className="font-semibold text-slate-700">{metric.label}</span>
+                          <span className="font-bold text-slate-900">{metric.value}%</span>
+                        </div>
+                        <div className="w-full h-2 rounded-full bg-slate-200 overflow-hidden">
+                          <div
+                            className={`h-2 rounded-full ${metric.barClass}`}
+                            style={{ width: `${Math.min(100, Math.max(0, metric.value))}%` }}
+                          />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
         {/* ── BOTTOM SECTION: TABS & QUESTION ACCORDION + SIDE PANEL ──────── */}
         <div className="space-y-4">
           {/* Horizontal Navigation Tabs */}
@@ -831,7 +1073,7 @@ export function AttemptReviewView({
                                 Technical Depth
                               </span>
                               <span className="text-sm font-extrabold text-slate-800">
-                                {scoreOutOfTen >= 9 ? '94%' : '82%'}
+                                {Math.min(100, Math.round((scoreOutOfTen / 10) * 94))}%
                               </span>
                             </div>
                             <div className="bg-white rounded-xl p-2.5 border border-slate-200/80">
@@ -839,7 +1081,7 @@ export function AttemptReviewView({
                                 Clarity & Pace
                               </span>
                               <span className="text-sm font-extrabold text-slate-800">
-                                {scoreOutOfTen >= 9 ? '92%' : '80%'}
+                                {Math.min(100, Math.round((scoreOutOfTen / 10) * 92))}%
                               </span>
                             </div>
                             <div className="bg-white rounded-xl p-2.5 border border-slate-200/80">
@@ -847,7 +1089,7 @@ export function AttemptReviewView({
                                 STAR Adherence
                               </span>
                               <span className="text-sm font-extrabold text-slate-800">
-                                {scoreOutOfTen >= 9 ? '88%' : '76%'}
+                                {Math.min(100, Math.round((scoreOutOfTen / 10) * 88))}%
                               </span>
                             </div>
                           </div>

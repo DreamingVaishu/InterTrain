@@ -66,22 +66,8 @@ export interface EvaluateCodeResult {
   memory_estimate?: string;
 }
 
-export function evaluateCode(
-  sectionId: string,
-  code: string,
-  language: string,
-  question: string
-): Promise<EvaluateCodeResult> {
-  return request<EvaluateCodeResult>('/api/evaluate-code', {
-    method: 'POST',
-    body: JSON.stringify({
-      section_id: sectionId,
-      code,
-      language,
-      question,
-    }),
-  });
-}
+// evaluateCode() removed — /api/evaluate-code endpoint does not exist.
+// The EvaluateCodeResult interface above is kept because LivePracticeView uses it for state typing.
 
 export function runCode(code: string, language: string, testInput = '') {
   return request<{ stdout: string; stderr: string; exit_code: number | null; runtime_ms: number; error: string | null }>('/api/run-code', {

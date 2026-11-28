@@ -17,7 +17,6 @@ import {
   Download,
   Trash2,
   Save,
-  RotateCcw,
   Plus,
   X,
   FileText,
@@ -25,13 +24,9 @@ import {
   Briefcase,
   Code2,
   FolderGit2,
-  Sparkles,
   ChevronRight,
   ShieldCheck,
   Check,
-  AlertCircle,
-  Clock,
-  Award,
 } from 'lucide-react';
 import { NavTab } from '../types';
 

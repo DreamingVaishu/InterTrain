@@ -1,7 +1,6 @@
 export type NavTab = 'home' | 'practices' | 'analytics' | 'best-practices' | 'review' | 'live-practice' | 'practice-setup' | 'history' | 'settings' | 'profile';
 
 export interface InterviewConfig {
-  difficulty: 'Beginner' | 'Intermediate' | 'Advanced';
   isCameraEnabled: boolean;
   isMicEnabled: boolean;
 }
@@ -19,9 +18,31 @@ export interface QuestionResponse {
   category?: string;
 }
 
+export interface SpeechAnalytics {
+  totalWords: number;
+  averageWpm: number;
+  fillerCount: number;
+  fillerRatePercent: number;
+  fillerBreakdown: Record<string, number>;
+  pauseCount: number;
+  longestPauseSec: number;
+  totalPauseSec: number;
+  fluencyScore: number;
+}
+
+export interface VisionAnalytics {
+  avgConfidence: number;
+  avgEyeContact: number;
+  avgFocus: number;
+  avgPosture: number;
+  framesAnalyzed: number;
+}
+
 export interface AttemptReview {
   attemptNumber: number;
   date: string;
+  timestamp?: number;
+  sectionId?: string;
   duration?: string;
   role: string;
   title: string;
@@ -38,6 +59,8 @@ export interface AttemptReview {
     conciseness: number;
     overallScore: number;
   };
+  speechAnalytics?: SpeechAnalytics;
+  visionAnalytics?: VisionAnalytics;
   codeProblem?: {
     question: string;
     language: string;

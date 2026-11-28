@@ -23,6 +23,7 @@ interface SidebarProps {
   selectedFolderId?: string;
   selectedHistoryId?: string | null;
   onSelectFolder: (folderId: string, attemptNumber?: number, historyId?: string) => void;
+  onSelectBackendSession?: (sectionId: string, historyId: string) => void;
   onOpenSettings: () => void;
   isMobileOpen?: boolean;
   onCloseMobile?: () => void;
@@ -45,6 +46,7 @@ interface BackendSession {
   status: string;
   current_round: number;
   started_at: string;
+  overall_score?: number;
 }
 
 export function Sidebar({
@@ -54,6 +56,7 @@ export function Sidebar({
   selectedFolderId,
   selectedHistoryId,
   onSelectFolder,
+  onSelectBackendSession,
   onOpenSettings,
   isMobileOpen = false,
   onCloseMobile,
@@ -76,17 +79,21 @@ export function Sidebar({
   // Resizing state
   const [isResizing, setIsResizing] = useState(false);
 
-  // Fetch real backend sessions from disk on mount
+  // Fetch real backend sessions from disk whenever folders update
   useEffect(() => {
+    let active = true;
     fetch('http://localhost:8000/api/live-interview/sessions')
       .then((res) => (res.ok ? res.json() : []))
       .then((data) => {
-        if (Array.isArray(data)) {
+        if (active && Array.isArray(data)) {
           setBackendSessions(data);
         }
       })
       .catch(() => {});
-  }, []);
+    return () => {
+      active = false;
+    };
+  }, [folders]);
 
   // Resizing event listeners (drag right border to adjust width, ChatGPT style)
   useEffect(() => {
@@ -147,6 +154,8 @@ export function Sidebar({
       title: string;
       folderId: string;
       attemptNumber?: number;
+      sectionId?: string;
+      backendSectionId?: string;
     }> = [];
 
     // Read custom titles from localStorage
@@ -172,15 +181,14 @@ export function Sidebar({
           title: customTitles[id] || defaultTitle,
           folderId: folder.id,
           attemptNumber: attempt.attemptNumber,
+          sectionId: attempt.sectionId,
         });
       });
     });
 
-    // 2. Real backend live interview sessions recorded on disk
+    // 2. Real backend live interview sessions recorded on disk (avoid duplicating attempts already linked by sectionId)
     backendSessions.forEach((sess) => {
-      const alreadyListed = list.some((item) =>
-        item.title.toLowerCase().startsWith(sess.subject.toLowerCase())
-      );
+      const alreadyListed = list.some((item) => item.sectionId === sess.section_id);
       if (!alreadyListed && sess.subject) {
         const folderId = sess.subject.toLowerCase().includes('devops')
           ? 'devops'
@@ -189,14 +197,19 @@ export function Sidebar({
           : sess.subject.toLowerCase().includes('data')
           ? 'data-manager'
           : sess.subject.toLowerCase().includes('ai')
-          ? 'devops'
+          ? 'ai-ml'
           : 'ui-ux';
 
         const id = `sess-${sess.section_id}`;
+        const defaultLabel =
+          typeof sess.overall_score === 'number'
+            ? `${sess.subject} · ${sess.overall_score}%`
+            : sess.subject;
         list.push({
           id,
-          title: customTitles[id] || sess.subject,
+          title: customTitles[id] || defaultLabel,
           folderId,
+          backendSectionId: sess.section_id,
         });
       }
     });
@@ -412,7 +425,11 @@ export function Sidebar({
                   key={item.id}
                   onClick={() => {
                     if (isEditing) return;
-                    onSelectFolder(item.folderId, item.attemptNumber, item.id);
+                    if (item.backendSectionId && onSelectBackendSession) {
+                      onSelectBackendSession(item.backendSectionId, item.id);
+                    } else {
+                      onSelectFolder(item.folderId, item.attemptNumber, item.id);
+                    }
                     if (onCloseMobile) onCloseMobile();
                   }}
                   className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-sm transition-all group cursor-pointer text-left ${
@@ -511,11 +528,10 @@ export function Sidebar({
               <button
                 onClick={() => {
                   setShowProfileMenu(false);
-                  window.alert(
-                    'InterTrain Platform Guide\n\nAI-powered mock interviews, real-time code execution, voice interaction and performance metrics.'
-                  );
+                  onSelectTab('best-practices');
+                  if (onCloseMobile) onCloseMobile();
                 }}
-                className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium text-slate-300 hover:text-white hover:bg-slate-800 transition-colors text-left"
+                className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium text-slate-300 hover:text-white hover:bg-slate-800 transition-colors text-left cursor-pointer"
               >
                 <HelpCircle className="w-4 h-4 text-slate-400" />
                 <span>Help & Guides</span>

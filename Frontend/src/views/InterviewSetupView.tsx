@@ -13,10 +13,13 @@ import {
   ShieldCheck,
   Check,
   ChevronDown,
-  Sparkles,
+  X,
 } from 'lucide-react';
 import { PracticeTrack, InterviewConfig } from '../types';
 import { RobotAssistant } from '../components/RobotAssistant';
+import { useVisionSystem } from '../hooks/useVisionSystem';
+import { FaceTrackingOverlay } from '../components/vision/FaceTrackingOverlay';
+import { ConfidenceAnalysisBar } from '../components/vision/ConfidenceAnalysisBar';
 
 interface InterviewSetupViewProps {
   track: PracticeTrack;
@@ -51,13 +54,26 @@ export function InterviewSetupView({
   // Speaker audio test state
   const [isPlayingAudioTest, setIsPlayingAudioTest] = useState(false);
 
-  // Live microphone volume meter
+  // Live microphone volume meter & help modal
   const [audioVolumeLevel, setAudioVolumeLevel] = useState(0);
+  const [showHelpModal, setShowHelpModal] = useState(false);
 
   // Video element ref
   const videoRef = useRef<HTMLVideoElement>(null);
   const audioContextRef = useRef<AudioContext | null>(null);
   const animFrameRef = useRef<number | null>(null);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
+  const isMicOnRef = useRef<boolean>(isMicOn);
+
+  useEffect(() => {
+    isMicOnRef.current = isMicOn;
+  }, [isMicOn]);
+
+  const visionEnabled = Boolean(mediaStream && isCameraOn && hasCameraPermission);
+  const vision = useVisionSystem({
+    videoRef,
+    enabled: visionEnabled,
+  });
 
   // Stop media tracks helper
   const stopTracks = (stream: MediaStream | null) => {
@@ -104,8 +120,8 @@ export function InterviewSetupView({
       setCameraError(null);
 
       // Stop previous stream if any
-      if (mediaStream) {
-        stopTracks(mediaStream);
+      if (mediaStreamRef.current || mediaStream) {
+        stopTracks(mediaStreamRef.current || mediaStream);
       }
 
       const constraints: MediaStreamConstraints = {
@@ -116,13 +132,10 @@ export function InterviewSetupView({
       };
 
       const stream = await navigator.mediaDevices.getUserMedia(constraints);
+      mediaStreamRef.current = stream;
       setMediaStream(stream);
       setHasCameraPermission(true);
       setHasMicPermission(true);
-
-      if (videoRef.current) {
-        videoRef.current.srcObject = stream;
-      }
 
       // Initialize real Web Audio volume analyzer for the microphone
       setupAudioAnalyzer(stream);
@@ -166,7 +179,7 @@ export function InterviewSetupView({
       const dataArray = new Uint8Array(analyser.frequencyBinCount);
 
       const updateVolume = () => {
-        if (!isMicOn) {
+        if (!isMicOnRef.current) {
           setAudioVolumeLevel(0);
           animFrameRef.current = requestAnimationFrame(updateVolume);
           return;
@@ -198,9 +211,18 @@ export function InterviewSetupView({
     return () => {
       if (animFrameRef.current) cancelAnimationFrame(animFrameRef.current);
       if (audioContextRef.current) audioContextRef.current.close().catch(() => {});
-      stopTracks(mediaStream);
+      stopTracks(mediaStreamRef.current);
     };
   }, []);
+
+  // Keep <video> element bound whenever stream or camera visibility changes
+  useEffect(() => {
+    if (videoRef.current && mediaStream && hasCameraPermission && isCameraOn) {
+      if (videoRef.current.srcObject !== mediaStream) {
+        videoRef.current.srcObject = mediaStream;
+      }
+    }
+  }, [mediaStream, hasCameraPermission, isCameraOn]);
 
   // When video device is changed
   const handleVideoDeviceChange = (deviceId: string) => {
@@ -275,12 +297,11 @@ export function InterviewSetupView({
 
   // Continue to Interview
   const handleStart = () => {
-    stopTracks(mediaStream);
+    stopTracks(mediaStreamRef.current || mediaStream);
     if (animFrameRef.current) cancelAnimationFrame(animFrameRef.current);
     if (audioContextRef.current) audioContextRef.current.close().catch(() => {});
 
     onJoinInterview({
-      difficulty: 'Intermediate',
       isCameraEnabled: isCameraOn && hasCameraPermission,
       isMicEnabled: isMicOn && hasMicPermission,
     });
@@ -309,12 +330,9 @@ export function InterviewSetupView({
 
         {/* Need Help Link */}
         <button
-          onClick={() => {
-            window.alert(
-              'InterTrain Device Setup Tips:\n\n1. Ensure your browser is allowed camera & microphone access.\n2. Position your webcam at eye level in a well-lit room.\n3. Use headphones with built-in microphone for the clearest audio evaluation.'
-            );
-          }}
-          className="flex items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-slate-900 transition-colors"
+          type="button"
+          onClick={() => setShowHelpModal(true)}
+          className="flex items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-slate-900 transition-colors cursor-pointer"
         >
           <HelpCircle className="w-4 h-4 text-slate-400" />
           <span>Need Help?</span>
@@ -384,18 +402,26 @@ export function InterviewSetupView({
               )}
             </div>
 
-            {/* Real Live HTML5 Video Viewport */}
+            {/* Real Live HTML5 Video Viewport + Visible MediaPipe Face Mesh Overlay */}
             <div className="relative rounded-xl overflow-hidden aspect-[16/10] bg-slate-950 border border-slate-800 shadow-inner group flex items-center justify-center">
               {hasCameraPermission && isCameraOn ? (
-                <video
-                  ref={videoRef}
-                  autoPlay
-                  playsInline
-                  muted
-                  className={`w-full h-full object-cover transition-transform ${
-                    isMirrored ? 'scale-x-[-1]' : ''
-                  }`}
-                />
+                <>
+                  <video
+                    ref={videoRef}
+                    autoPlay
+                    playsInline
+                    muted
+                    className={`w-full h-full object-cover transition-transform ${
+                      isMirrored ? 'scale-x-[-1]' : ''
+                    }`}
+                  />
+                  <FaceTrackingOverlay
+                    faceResult={vision.faceResult}
+                    poseResult={vision.poseResult}
+                    videoEl={videoRef.current}
+                    mirrored={isMirrored}
+                  />
+                </>
               ) : (
                 <div className="flex flex-col items-center justify-center text-center p-6 space-y-3">
                   <div className="w-14 h-14 rounded-2xl bg-slate-800/80 border border-slate-700 flex items-center justify-center text-slate-400">
@@ -423,7 +449,7 @@ export function InterviewSetupView({
 
               {/* In-viewport Bottom Floating Controls */}
               {hasCameraPermission && isCameraOn && (
-                <div className="absolute inset-x-0 bottom-0 p-3 flex items-center justify-between bg-gradient-to-t from-black/70 via-black/30 to-transparent pointer-events-none">
+                <div className="absolute inset-x-0 bottom-0 p-3 flex items-center justify-between bg-gradient-to-t from-black/70 via-black/30 to-transparent pointer-events-none z-20">
                   {/* Left Pill: Live indicator */}
                   <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-black/60 backdrop-blur-md border border-white/10 text-white text-xs font-medium pointer-events-auto">
                     <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
@@ -497,10 +523,34 @@ export function InterviewSetupView({
                   </div>
                 </div>
 
-                <span className="flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-xs font-semibold">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                  {isMicOn ? 'Connected' : 'Muted'}
-                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={toggleMicrophone}
+                    className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-semibold transition-colors cursor-pointer ${
+                      isMicOn
+                        ? 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
+                        : 'bg-red-50 border-red-200 text-red-700 hover:bg-red-100'
+                    }`}
+                  >
+                    {isMicOn ? <Mic className="w-3.5 h-3.5" /> : <MicOff className="w-3.5 h-3.5" />}
+                    <span>{isMicOn ? 'Mute' : 'Unmute'}</span>
+                  </button>
+                  <span
+                    className={`flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border text-xs font-semibold ${
+                      isMicOn && hasMicPermission
+                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                        : 'bg-amber-50 text-amber-700 border-amber-200'
+                    }`}
+                  >
+                    <span
+                      className={`w-1.5 h-1.5 rounded-full ${
+                        isMicOn && hasMicPermission ? 'bg-emerald-500' : 'bg-amber-500'
+                      }`}
+                    />
+                    {!hasMicPermission ? 'Unavailable' : isMicOn ? 'Connected' : 'Muted'}
+                  </span>
+                </div>
               </div>
 
               {/* Microphone Device Dropdown */}
@@ -542,9 +592,23 @@ export function InterviewSetupView({
                   })}
                 </div>
 
-                <div className="flex items-center gap-1.5 text-xs text-emerald-600 font-semibold">
+                <div
+                  className={`flex items-center gap-1.5 text-xs font-semibold ${
+                    !hasMicPermission
+                      ? 'text-red-600'
+                      : isMicOn
+                      ? 'text-emerald-600'
+                      : 'text-amber-600'
+                  }`}
+                >
                   <Check className="w-3.5 h-3.5" />
-                  <span>Mic is working properly</span>
+                  <span>
+                    {!hasMicPermission
+                      ? 'Grant microphone access'
+                      : isMicOn
+                      ? 'Mic is working properly'
+                      : 'Microphone muted'}
+                  </span>
                 </div>
               </div>
             </div>
@@ -618,30 +682,97 @@ export function InterviewSetupView({
               </div>
 
               <div className="space-y-2 pt-1 text-xs text-slate-600 font-medium">
+                {/* Face visibility — driven by MediaPipe */}
                 <div className="flex items-center gap-2.5">
-                  <div className="w-4 h-4 rounded-full bg-emerald-500 text-white flex items-center justify-center shrink-0">
-                    <Check className="w-2.5 h-2.5 stroke-[3]" />
-                  </div>
-                  <span>Your face is clearly visible</span>
+                  {!visionEnabled ? (
+                    <div className="w-4 h-4 rounded-full bg-red-500 text-white flex items-center justify-center shrink-0">
+                      <span className="text-[9px] font-bold leading-none">✕</span>
+                    </div>
+                  ) : vision.systemStatus === 'initializing' ? (
+                    <div className="w-4 h-4 rounded-full bg-amber-400 flex items-center justify-center shrink-0 animate-pulse">
+                      <span className="text-white text-[8px] font-bold leading-none">…</span>
+                    </div>
+                  ) : vision.faceMetrics.faceDetected ? (
+                    <div className="w-4 h-4 rounded-full bg-emerald-500 text-white flex items-center justify-center shrink-0">
+                      <Check className="w-2.5 h-2.5 stroke-[3]" />
+                    </div>
+                  ) : (
+                    <div className="w-4 h-4 rounded-full bg-red-500 text-white flex items-center justify-center shrink-0">
+                      <span className="text-[9px] font-bold leading-none">✕</span>
+                    </div>
+                  )}
+                  <span className={!visionEnabled || (vision.systemStatus === 'ready' && !vision.faceMetrics.faceDetected) ? 'text-red-600' : ''}>
+                    {!visionEnabled
+                      ? 'Camera is off — turn on camera to scan your face'
+                      : vision.systemStatus === 'initializing'
+                      ? 'Loading MediaPipe face tracking…'
+                      : vision.faceMetrics.faceDetected
+                      ? 'Your face is clearly visible'
+                      : 'Face not detected — center yourself in frame'}
+                  </span>
                 </div>
 
+                {/* Lighting — MediaPipe face bounding-box luminance */}
                 <div className="flex items-center gap-2.5">
-                  <div className="w-4 h-4 rounded-full bg-emerald-500 text-white flex items-center justify-center shrink-0">
-                    <Check className="w-2.5 h-2.5 stroke-[3]" />
-                  </div>
-                  <span>Good lighting (face is not too dark)</span>
+                  {!visionEnabled ? (
+                    <div className="w-4 h-4 rounded-full bg-red-500 text-white flex items-center justify-center shrink-0">
+                      <span className="text-[9px] font-bold leading-none">✕</span>
+                    </div>
+                  ) : vision.faceMetrics.lightingLuminance === 0 ? (
+                    <div className="w-4 h-4 rounded-full bg-amber-400 flex items-center justify-center shrink-0 animate-pulse">
+                      <span className="text-white text-[8px] font-bold leading-none">…</span>
+                    </div>
+                  ) : vision.faceMetrics.lightingOk ? (
+                    <div className="w-4 h-4 rounded-full bg-emerald-500 text-white flex items-center justify-center shrink-0">
+                      <Check className="w-2.5 h-2.5 stroke-[3]" />
+                    </div>
+                  ) : (
+                    <div className="w-4 h-4 rounded-full bg-amber-500 text-white flex items-center justify-center shrink-0">
+                      <span className="text-[9px] font-bold leading-none">!</span>
+                    </div>
+                  )}
+                  <span className={!visionEnabled ? 'text-red-600' : !vision.faceMetrics.lightingOk && vision.faceMetrics.lightingLuminance > 0 ? 'text-amber-700' : ''}>
+                    {!visionEnabled
+                      ? 'Cannot check lighting while camera is off'
+                      : vision.faceMetrics.lightingLuminance === 0
+                      ? 'Checking lighting…'
+                      : vision.faceMetrics.lightingOk
+                      ? 'Good lighting (face is clearly lit)'
+                      : vision.faceMetrics.lightingLuminance < 40
+                      ? 'Too dark — move toward a light source'
+                      : 'Overexposed — reduce bright backlight'}
+                  </span>
                 </div>
 
+                {/* Devices working — based on actual camera + mic stream state */}
                 <div className="flex items-center gap-2.5">
-                  <div className="w-4 h-4 rounded-full bg-emerald-500 text-white flex items-center justify-center shrink-0">
-                    <Check className="w-2.5 h-2.5 stroke-[3]" />
-                  </div>
-                  <span>Camera, microphone and speakers are working</span>
+                  {hasCameraPermission && hasMicPermission && mediaStream && isCameraOn ? (
+                    <div className="w-4 h-4 rounded-full bg-emerald-500 text-white flex items-center justify-center shrink-0">
+                      <Check className="w-2.5 h-2.5 stroke-[3]" />
+                    </div>
+                  ) : (
+                    <div className="w-4 h-4 rounded-full bg-red-500 text-white flex items-center justify-center shrink-0">
+                      <span className="text-[9px] font-bold leading-none">✕</span>
+                    </div>
+                  )}
+                  <span className={!(hasCameraPermission && hasMicPermission && mediaStream && isCameraOn) ? 'text-red-600' : ''}>
+                    {hasCameraPermission && hasMicPermission && mediaStream && isCameraOn
+                      ? 'Camera, microphone and speakers are working'
+                      : 'Enable camera & microphone permissions'}
+                  </span>
                 </div>
               </div>
             </div>
           </div>
         </div>
+
+        {/* ── LIVE CONFIDENCE METER & VISION ANALYSIS BELOW CAMERA ── */}
+        <ConfidenceAnalysisBar
+          faceMetrics={vision.faceMetrics}
+          systemStatus={vision.systemStatus}
+          latencyMs={vision.inferenceLatencyMs}
+          cameraEnabled={visionEnabled}
+        />
 
         {/* ── BOTTOM ACTION BAR ── */}
         <div className="pt-2 flex items-center justify-between border-t border-slate-200/90 pb-8">
@@ -666,6 +797,56 @@ export function InterviewSetupView({
           </div>
         </div>
       </div>
+
+      {showHelpModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-4"
+          onClick={() => setShowHelpModal(false)}
+        >
+          <div
+            className="w-full max-w-md bg-white rounded-2xl border border-slate-200 shadow-2xl p-6 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2 text-slate-900 font-bold text-base">
+                <HelpCircle className="w-5 h-5 text-blue-600" />
+                <span>Device &amp; Interview Setup Tips</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowHelpModal(false)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+                aria-label="Close setup help"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <ul className="space-y-2.5 text-xs text-slate-600 leading-relaxed">
+              <li className="flex items-start gap-2">
+                <span className="w-5 h-5 rounded-full bg-blue-50 text-blue-600 font-bold flex items-center justify-center shrink-0">1</span>
+                <span>Allow camera and microphone permissions in your browser address bar before joining.</span>
+              </li>
+              <li className="flex items-start gap-2">
+                <span className="w-5 h-5 rounded-full bg-blue-50 text-blue-600 font-bold flex items-center justify-center shrink-0">2</span>
+                <span>Position your camera near eye level in even lighting so facial landmarks remain clearly visible.</span>
+              </li>
+              <li className="flex items-start gap-2">
+                <span className="w-5 h-5 rounded-full bg-blue-50 text-blue-600 font-bold flex items-center justify-center shrink-0">3</span>
+                <span>Use headphones or a headset mic to avoid echo when the AI interviewer speaks.</span>
+              </li>
+            </ul>
+            <div className="pt-2 flex justify-end">
+              <button
+                type="button"
+                onClick={() => setShowHelpModal(false)}
+                className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold cursor-pointer"
+              >
+                Got it
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

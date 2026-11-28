@@ -3,14 +3,7 @@ import {
   History,
   Search,
   Calendar,
-  CheckCircle2,
-  TrendingUp,
-  Award,
   ArrowRight,
-  Sparkles,
-  BarChart3,
-  Clock,
-  ChevronRight,
   Filter,
   Pencil,
   Check,
@@ -222,14 +215,6 @@ export function HistoryView({
           ) : (
             <div className="grid grid-cols-1 gap-4">
               {filteredAttempts.map(({ folderId, folderTitle, attempt }) => {
-                const score = attempt.metrics.overallScore;
-                const scoreColor =
-                  score >= 85
-                    ? 'bg-emerald-500/15 text-emerald-700 border-emerald-300'
-                    : score >= 70
-                    ? 'bg-blue-500/15 text-blue-700 border-blue-300'
-                    : 'bg-amber-500/15 text-amber-700 border-amber-300';
-
                 return (
                   <div
                     key={`${folderId}-${attempt.attemptNumber}`}

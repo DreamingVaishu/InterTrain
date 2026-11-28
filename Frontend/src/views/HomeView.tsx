@@ -1,16 +1,12 @@
 import React from 'react';
 import {
-  Plus,
-  BarChart2,
   ArrowRight,
   Cloud,
   Database,
   Code2,
   Palette,
   CheckCircle2,
-  Activity,
   Video,
-  Star,
   Clock,
   Users,
   MoreVertical,
@@ -23,7 +19,7 @@ import { RobotAssistant } from '../components/RobotAssistant';
 
 interface HomeViewProps {
   folders: HistoryFolder[];
-  onSelectFolder: (folderId: string) => void;
+  onSelectFolder: (folderId: string, attemptNumber?: number) => void;
   onStartPractice: () => void;
   onStartMockInterview?: () => void;
   onViewProgress?: () => void;
@@ -38,7 +34,36 @@ export function HomeView({
   onViewProgress,
   userName,
 }: HomeViewProps) {
-  const displayName = userName || 'Billu Badmash';
+  const displayName = userName || 'Candidate';
+
+  const recentAttempts = React.useMemo(() => {
+    const items: Array<{
+      folderId: string;
+      attemptNumber: number;
+      title: string;
+      date: string;
+      score?: number;
+      timestamp: number;
+      hasCode: boolean;
+    }> = [];
+
+    folders.forEach((folder) => {
+      folder.attempts.forEach((att) => {
+        items.push({
+          folderId: folder.id,
+          attemptNumber: att.attemptNumber,
+          title: att.role || att.title || folder.title,
+          date: att.date,
+          score: att.metrics?.overallScore,
+          timestamp: att.timestamp ?? 0,
+          hasCode: Boolean(att.code && att.code.trim().length > 0),
+        });
+      });
+    });
+
+    items.sort((a, b) => b.timestamp - a.timestamp);
+    return items.slice(0, 3);
+  }, [folders]);
 
   // Black, White & Blue combo tracks for the Explore section with uniform styling
   const exploreTracks = [
@@ -251,22 +276,22 @@ export function HomeView({
           </div>
         </section>
 
-        {/* ── 3. UPCOMING MOCK INTERVIEW SECTION ── */}
+        {/* ── 3. READY MOCK INTERVIEW SECTION ── */}
         <div>
           <div className="bg-white rounded-3xl border border-slate-200/80 shadow-xs p-6 md:p-8 flex flex-col justify-between">
             <div className="flex items-center justify-between">
               <div>
                 <h3 className="text-xl font-bold text-slate-900 tracking-tight flex items-center gap-2">
                   <Clock className="w-5 h-5 text-blue-600" />
-                  <span>Upcoming Mock Interview</span>
+                  <span>Quick-Launch Mock Interview</span>
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Your next scheduled technical assessment round with multi-agent evaluators
+                  Start an adaptive live interview session with real-time voice, vision &amp; code evaluation
                 </p>
               </div>
               <button
                 onClick={onStartPractice}
-                className="text-blue-600 hover:text-blue-700 font-semibold text-xs flex items-center gap-1"
+                className="text-blue-600 hover:text-blue-700 font-semibold text-xs flex items-center gap-1 cursor-pointer"
               >
                 <span>View All</span>
                 <ArrowRight className="w-3.5 h-3.5" />
@@ -293,12 +318,12 @@ export function HomeView({
                   {/* Title & Metadata */}
                   <div className="min-w-0">
                     <h4 className="font-bold text-slate-900 text-sm truncate">
-                      Full Stack Development
+                      Backend Architecture &amp; Systems
                     </h4>
                     <div className="flex flex-wrap items-center gap-3 text-xs text-slate-500 mt-0.5">
                       <span className="flex items-center gap-1">
                         <Clock className="w-3 h-3 text-slate-400" />
-                        Today, 7:00 PM
+                        4 Adaptive Rounds + Coding
                       </span>
                       <span className="flex items-center gap-1">
                         <Users className="w-3 h-3 text-slate-400" />
@@ -317,26 +342,28 @@ export function HomeView({
                     Join Interview
                   </button>
                   <button
-                    className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-200/60"
-                    aria-label="Options"
+                    onClick={onStartPractice}
+                    title="Choose another interview track"
+                    className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-200/60 cursor-pointer"
+                    aria-label="Choose another track"
                   >
                     <MoreVertical className="w-4 h-4" />
                   </button>
                 </div>
               </div>
 
-              {/* Alert Notice Pill */}
+              {/* Readiness Notice Pill */}
               <div className="p-2.5 rounded-xl bg-blue-50/80 border border-blue-100 flex items-center gap-2 text-xs text-blue-800">
                 <Info className="w-4 h-4 text-blue-600 shrink-0" />
                 <span className="font-medium">
-                  Be ready! The interview will start in 2 hours.
+                  Difficulty adapts automatically as you answer — finish with a live hands-on coding challenge.
                 </span>
               </div>
             </div>
 
             <div className="flex items-center justify-between text-xs text-slate-500 pt-2 border-t border-slate-100">
-              <span>Duration: ~45 mins</span>
-              <span className="text-slate-400">Panel: Architect & Tech Leads</span>
+              <span>Estimated Duration: ~20–30 mins</span>
+              <span className="text-slate-400">Panel: Technical, Behavioural &amp; Architecture Leads</span>
             </div>
           </div>
         </div>
@@ -352,51 +379,62 @@ export function HomeView({
               </h3>
               <button
                 onClick={onViewProgress}
-                className="text-blue-600 hover:text-blue-700 font-semibold text-xs flex items-center gap-1"
+                className="text-blue-600 hover:text-blue-700 font-semibold text-xs flex items-center gap-1 cursor-pointer"
               >
                 <span>View All</span>
                 <ArrowRight className="w-3.5 h-3.5" />
               </button>
             </div>
 
-            {/* List of Recent Activities */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-100 flex items-start gap-3">
-                <div className="w-8 h-8 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center shrink-0 border border-blue-100">
-                  <CheckCircle2 className="w-4 h-4" />
-                </div>
-                <div className="min-w-0">
-                  <p className="text-xs font-bold text-slate-900 truncate">
-                    Completed: Docker Basics
-                  </p>
-                  <p className="text-[11px] text-slate-400 mt-0.5">2 hours ago</p>
-                </div>
+            {/* List of Recent Activities from actual recorded sessions */}
+            {recentAttempts.length > 0 ? (
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                {recentAttempts.map((item) => (
+                  <button
+                    key={`${item.folderId}-${item.attemptNumber}`}
+                    onClick={() => onSelectFolder(item.folderId, item.attemptNumber)}
+                    className="p-3.5 rounded-2xl bg-slate-50 hover:bg-blue-50/60 border border-slate-100 hover:border-blue-200 flex items-start gap-3 text-left transition-colors cursor-pointer"
+                  >
+                    <div className="w-8 h-8 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center shrink-0 border border-blue-100">
+                      {item.hasCode ? (
+                        <Video className="w-4 h-4" />
+                      ) : (
+                        <CheckCircle2 className="w-4 h-4" />
+                      )}
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold text-slate-900 truncate">
+                        {item.title}
+                      </p>
+                      <p className="text-[11px] text-slate-500 mt-0.5 truncate">
+                        {item.date}
+                        {typeof item.score === 'number' ? ` · ${item.score}%` : ''}
+                      </p>
+                    </div>
+                  </button>
+                ))}
               </div>
-
-              <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-100 flex items-start gap-3">
-                <div className="w-8 h-8 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center shrink-0 border border-blue-100">
-                  <BookOpen className="w-4 h-4" />
+            ) : (
+              <div className="p-4 rounded-2xl bg-slate-50 border border-slate-100 flex items-center justify-between gap-4">
+                <div className="flex items-center gap-3">
+                  <div className="w-9 h-9 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center border border-blue-100 shrink-0">
+                    <BookOpen className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <p className="text-xs font-bold text-slate-900">No completed sessions yet</p>
+                    <p className="text-[11px] text-slate-500 mt-0.5">
+                      Complete a practice round to unlock detailed diagnostics here.
+                    </p>
+                  </div>
                 </div>
-                <div className="min-w-0">
-                  <p className="text-xs font-bold text-slate-900 truncate">
-                    Practiced: SQL Joins
-                  </p>
-                  <p className="text-[11px] text-slate-400 mt-0.5">5 hours ago</p>
-                </div>
+                <button
+                  onClick={onStartPractice}
+                  className="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shrink-0 cursor-pointer"
+                >
+                  Start Now
+                </button>
               </div>
-
-              <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-100 flex items-start gap-3">
-                <div className="w-8 h-8 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center shrink-0 border border-blue-100">
-                  <Video className="w-4 h-4" />
-                </div>
-                <div className="min-w-0">
-                  <p className="text-xs font-bold text-slate-900 truncate">
-                    Mock: System Design
-                  </p>
-                  <p className="text-[11px] text-slate-400 mt-0.5">1 day ago</p>
-                </div>
-              </div>
-            </div>
+            )}
           </div>
 
           {/* Right: Motivational Quote Card (5 Cols) */}

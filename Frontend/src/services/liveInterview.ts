@@ -1,4 +1,5 @@
 import type { CodingProblem, CodeReview, CodeTestResult } from './codeExecution';
+import type { SpeechAnalytics, VisionAnalytics } from '../types';
 
 export interface InterviewEvaluation {
   overall_score: number;
@@ -12,6 +13,33 @@ export interface InterviewEvaluation {
   code_submission?: { language: string; code: string };
   code_execution?: CodeTestResult[];
   code_review?: CodeReview;
+  vision_analytics?: VisionAnalytics;
+  speech_analytics?: SpeechAnalytics;
+}
+
+export interface LiveInterviewSectionDetail {
+  section_id: string;
+  subject: string;
+  status: string;
+  total_rounds: number;
+  current_round: number;
+  started_at?: string;
+  completed_at?: string | null;
+  final_result?: InterviewEvaluation | null;
+  coding_problem?: CodingProblem | null;
+  code_submission?: { language: string; code: string } | null;
+  code_execution?: CodeTestResult[] | null;
+  code_review?: CodeReview | null;
+  code_explanation?: string;
+  vision_analytics?: VisionAnalytics | null;
+  speech_analytics?: SpeechAnalytics | null;
+  rounds: Array<{
+    round: number;
+    question: string;
+    answer?: string;
+    explanation?: string;
+    type?: string;
+  }>;
 }
 
 export interface LiveInterviewResult {
@@ -43,17 +71,33 @@ async function request<T>(path: string, options: RequestInit): Promise<T> {
   return response.json() as Promise<T>;
 }
 
-export function startLiveInterview(sectionId: string, subject: string, difficulty: string) {
+export function startLiveInterview(sectionId: string, subject: string) {
   return request<LiveInterviewResult>('/api/live-interview/start', {
     method: 'POST',
-    body: JSON.stringify({ section_id: sectionId, subject, difficulty }),
+    body: JSON.stringify({ section_id: sectionId, subject }),
   });
 }
 
-export function completeLiveInterview(sectionId: string) {
+export function completeLiveInterview(
+  sectionId: string,
+  analytics?: {
+    vision_analytics?: VisionAnalytics;
+    speech_analytics?: SpeechAnalytics;
+  }
+) {
   return request<InterviewEvaluation>('/api/live-interview/complete', {
     method: 'POST',
-    body: JSON.stringify({ section_id: sectionId }),
+    body: JSON.stringify({
+      section_id: sectionId,
+      vision_analytics: analytics?.vision_analytics,
+      speech_analytics: analytics?.speech_analytics,
+    }),
+  });
+}
+
+export function getLiveInterviewSection(sectionId: string) {
+  return request<LiveInterviewSectionDetail>(`/api/live-interview/${encodeURIComponent(sectionId)}`, {
+    method: 'GET',
   });
 }
 

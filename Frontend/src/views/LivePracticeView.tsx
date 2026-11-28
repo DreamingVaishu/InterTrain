@@ -7,36 +7,32 @@ import {
   PhoneOff,
   ArrowLeft,
   Clock,
-  ChevronRight,
-  ChevronDown,
-  ChevronUp,
   Code2,
-  Settings,
-  HelpCircle,
   CheckCircle2,
-  Sparkles,
   Play,
   Terminal,
-  Send,
   Volume2,
   Maximize2,
-  Bot,
-  X,
-  ShieldCheck,
-  RefreshCw,
-  MoreHorizontal,
-  LayoutGrid,
-  User,
+  ChevronDown,
 } from 'lucide-react';
-import { PracticeTrack, QuestionResponse } from '../types';
+import { PracticeTrack, QuestionResponse, SpeechAnalytics, VisionAnalytics } from '../types';
 import { startLiveInterview, submitLiveAnswer, skipLiveQuestion, completeLiveInterview, type InterviewEvaluation } from '../services/liveInterview';
-import { runCode as apiRunCode, submitCode as apiSubmitCode, type EvaluateCodeResult } from '../services/codeExecution';
+import { runCode as apiRunCode, submitCode as apiSubmitCode, type CodeTestResult, type CodingProblem, type EvaluateCodeResult } from '../services/codeExecution';
 import { MonacoEditor } from '../components/MonacoEditor';
+import { useVisionSystem } from '../hooks/useVisionSystem';
+import { FaceTrackingOverlay } from '../components/vision/FaceTrackingOverlay';
+import { ConfidenceAnalysisBar } from '../components/vision/ConfidenceAnalysisBar';
+import { loadPreferences } from '../components/SettingsModal';
+import {
+  WordTiming,
+  SpeechSegmentTelemetry,
+  computeSegmentSpeechStats,
+  aggregateSessionSpeechAnalytics,
+} from '../utils/speechAnalytics';
 
 interface LivePracticeViewProps {
   track: PracticeTrack;
   sessionId?: string;
-  difficulty?: 'Beginner' | 'Intermediate' | 'Advanced';
   initialCameraOn?: boolean;
   initialMicMuted?: boolean;
   userName?: string;
@@ -50,91 +46,43 @@ interface LivePracticeViewProps {
     evaluation?: InterviewEvaluation;
     codeProblem?: InterviewEvaluation['coding_problem'];
     codeReview?: InterviewEvaluation['code_review'];
+    visionSummary?: VisionAnalytics;
+    speechSummary?: SpeechAnalytics;
   }) => void;
   onExit: () => void;
 }
 
-interface AIService {
-  id: string;
-  name: string;
-  company: string;
-  role: string;
-  model: string;
-  color: string;
-  ringColor: string;
-}
-
-const AI_SERVICES: AIService[] = [
-  {
-    id: 'gemini',
-    name: 'Gemini 1.5 Pro',
-    company: 'Google AI',
-    role: 'Lead Evaluator',
-    model: 'Gemini 1.5 Pro',
-    color: '#1a73e8',
-    ringColor: 'border-blue-500 shadow-blue-500/20 ring-1 ring-blue-500/30',
-  },
-  {
-    id: 'claude',
-    name: 'Claude 3.5 Sonnet',
-    company: 'Anthropic',
-    role: 'System Architect',
-    model: 'Claude 3.5 Sonnet',
-    color: '#ea580c',
-    ringColor: 'border-amber-500 shadow-amber-500/20 ring-1 ring-amber-500/30',
-  },
-  {
-    id: 'openai',
-    name: 'GPT-4o Omni',
-    company: 'OpenAI',
-    role: 'Algorithms Specialist',
-    model: 'GPT-4o',
-    color: '#10b981',
-    ringColor: 'border-emerald-500 shadow-emerald-500/20 ring-1 ring-emerald-500/30',
-  },
-];
-
 export function LivePracticeView({
   track,
   sessionId,
-  difficulty = 'Intermediate',
   initialCameraOn = true,
   initialMicMuted = false,
-  userName = 'Billu Badmash',
+  userName = 'Candidate',
   onEndSession,
   onExit,
 }: LivePracticeViewProps) {
-  // Layout mode: 'video' (2x2 camera conference) or 'code' (VS Code IDE workspace)
+  // Layout mode: 'video' (automatic speaker conference) or 'code' (VS Code IDE workspace)
   const [layoutMode, setLayoutMode] = useState<'video' | 'code'>('video');
-
-  // Navigation Tabs in Right Panel
-  const [activeTab, setActiveTab] = useState<'problem' | 'submissions' | 'hints' | 'notes'>('problem');
 
   // Media States
   const [isMuted, setIsMuted] = useState(initialMicMuted);
   const [isVideoStopped, setIsVideoStopped] = useState(!initialCameraOn);
-  const [isHandRaised, setIsHandRaised] = useState(false);
-  const [isScreenSharing, setIsScreenSharing] = useState(false);
 
   // Custom Input and Console Tabs for Code Editor
   const [customInputEnabled, setCustomInputEnabled] = useState(false);
-  const [customInputText, setCustomInputText] = useState('nums = [2, 7, 11, 15]\ntarget = 9');
+  const [customInputText, setCustomInputText] = useState('');
   const [consoleTab, setConsoleTab] = useState<'console' | 'testcases'>('console');
-  // Track code evaluation results
-  const [lastEvaluation, setLastEvaluation] = useState<EvaluateCodeResult | null>(null);
-
-  const [submissions, setSubmissions] = useState<
-    Array<{ id: string; status: string; runtime: string; memory: string; timestamp: string; score?: number }>
-  >([]);
-
-  // Constraints accordion
-  const [constraintsOpen, setConstraintsOpen] = useState(true);
+  // Track code evaluation & test results
+  const [lastEvaluation, setLastEvaluation] = useState<(EvaluateCodeResult & { results?: CodeTestResult[] }) | null>(null);
+  const [activeCodingProblem, setActiveCodingProblem] = useState<CodingProblem | null>(null);
 
   // Webcam stream state
   const [mediaStream, setMediaStream] = useState<MediaStream | null>(null);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
   const [cameraAvailable, setCameraAvailable] = useState(false);
   const videoConferenceRef = useRef<HTMLVideoElement>(null);
   const videoConsoleRef = useRef<HTMLVideoElement>(null);
+  const activeVideoRef = useRef<HTMLVideoElement | null>(null);
 
   // Zoom & Discord Voice Activity Detection & Speaking States
   const [isCandidateSpeaking, setIsCandidateSpeaking] = useState(false);
@@ -143,21 +91,23 @@ export function LivePracticeView({
   const micAnalyserRef = useRef<AnalyserNode | null>(null);
   const micAnimFrameRef = useRef<number | null>(null);
   const speakingTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const [candidateSpotlightHold, setCandidateSpotlightHold] = useState(false);
+  const candidateSpotlightTimerRef = useRef<NodeJS.Timeout | null>(null);
 
   // Countdown Timer: 24:37 (1477 seconds)
   const [secondsRemaining, setSecondsRemaining] = useState(1477);
-  const [isTimerRunning, setIsTimerRunning] = useState(true);
+  const [isTimerRunning] = useState(() => loadPreferences().autoStartTimer);
+  const timeUpTriggeredRef = useRef(false);
 
-  // Active AI Speaker simulation
+  // Automatic active speaker spotlight
   const [activeSpeaker, setActiveSpeaker] = useState<'moderator' | 'interviewer' | 'candidate' | 'observer'>('moderator');
-  const [conferenceViewMode, setConferenceViewMode] = useState<'grid' | 'speaker'>('grid');
 
   // Dialogue subtitles
   const [moderatorSubtitle, setModeratorSubtitle] = useState(
-    "Let's move to the next question. Take your time and think out loud."
+    "Welcome! Let's begin with your introduction."
   );
   const [interviewerSubtitle, setInterviewerSubtitle] = useState(
-    "This is a medium difficulty problem. Feel free to ask clarifying questions."
+    'Ready for technical follow-up questions.'
   );
 
   // Live AI interview state
@@ -181,18 +131,25 @@ export function LivePracticeView({
   const answerBufferRef = useRef('');
   const interviewStartedRef = useRef(false);
   const processingAnswerRef = useRef(false);
-
-  // Code editor state
-  const [selectedLanguage, setSelectedLanguage] = useState(track.defaultCode.language || 'python');
-  const [codeContent, setCodeContent] = useState(
-    track.defaultCode.code ||
-      `def twoSum(nums: list[int], target: int) -> list[int]:\n    seen = {}\n    for i, num in enumerate(nums):\n        complement = target - num\n        if complement in seen:\n            return [seen[complement], i]\n        seen[num] = i\n    return []`
+  const roundWordsRef = useRef<WordTiming[]>([]);
+  const speechStartTsRef = useRef<number>(0);
+  const speechSegmentsRef = useRef<SpeechSegmentTelemetry[]>([]);
+  const [liveSpeechStats, setLiveSpeechStats] = useState(() =>
+    computeSegmentSpeechStats('', [], 0)
   );
+
+  // Code editor state — starts completely empty so candidate writes the solution themselves
+  const [selectedLanguage, setSelectedLanguage] = useState('python');
+  const [codeContent, setCodeContent] = useState('');
   const [codeOutput, setCodeOutput] = useState<string>('');
   const [isExecuting, setIsExecuting] = useState(false);
 
-  // User scratch pad notes
-  const [userNotes, setUserNotes] = useState('');
+  // Real-time MediaPipe Face Mesh & Confidence Vision System
+  const isLiveCameraActive = cameraAvailable && !isVideoStopped && Boolean(mediaStream);
+  const vision = useVisionSystem({
+    videoRef: activeVideoRef,
+    enabled: isLiveCameraActive,
+  });
 
   // Video devices state
   const [videoDevices, setVideoDevices] = useState<MediaDeviceInfo[]>([]);
@@ -228,8 +185,8 @@ export function LivePracticeView({
   // Request / Activate Webcam Stream
   const activateCamera = async (targetDeviceId?: string) => {
     try {
-      if (mediaStream) {
-        mediaStream.getVideoTracks().forEach((track) => track.stop());
+      if (mediaStreamRef.current || mediaStream) {
+        (mediaStreamRef.current || mediaStream)?.getVideoTracks().forEach((track) => track.stop());
       }
 
       const deviceId = targetDeviceId || selectedDeviceId;
@@ -240,6 +197,7 @@ export function LivePracticeView({
 
       if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
         const stream = await navigator.mediaDevices.getUserMedia(constraints);
+        mediaStreamRef.current = stream;
         setMediaStream(stream);
         setCameraAvailable(true);
         setIsVideoStopped(false);
@@ -253,8 +211,9 @@ export function LivePracticeView({
   };
 
   const deactivateCamera = () => {
-    if (mediaStream) {
-      mediaStream.getVideoTracks().forEach((track) => track.stop());
+    if (mediaStreamRef.current || mediaStream) {
+      (mediaStreamRef.current || mediaStream)?.getVideoTracks().forEach((track) => track.stop());
+      mediaStreamRef.current = null;
       setMediaStream(null);
     }
     setIsVideoStopped(true);
@@ -268,26 +227,35 @@ export function LivePracticeView({
       void activateCamera();
     }
     return () => {
-      if (mediaStream) {
-        mediaStream.getTracks().forEach((t) => t.stop());
+      if (mediaStreamRef.current) {
+        mediaStreamRef.current.getTracks().forEach((t) => t.stop());
       }
     };
   }, []);
 
-  // Attach stream to video elements
+  // Attach stream to video elements and keep activeVideoRef pointing at the visible <video>
   useEffect(() => {
-    if (videoConferenceRef.current && mediaStream && !isVideoStopped) {
-      videoConferenceRef.current.srcObject = mediaStream;
+    if (layoutMode === 'video' && videoConferenceRef.current && mediaStream && !isVideoStopped) {
+      if (videoConferenceRef.current.srcObject !== mediaStream) {
+        videoConferenceRef.current.srcObject = mediaStream;
+      }
+      activeVideoRef.current = videoConferenceRef.current;
+    } else if (layoutMode === 'code' && videoConsoleRef.current && mediaStream && !isVideoStopped) {
+      if (videoConsoleRef.current.srcObject !== mediaStream) {
+        videoConsoleRef.current.srcObject = mediaStream;
+      }
+      activeVideoRef.current = videoConsoleRef.current;
+    } else {
+      activeVideoRef.current = null;
     }
-    if (videoConsoleRef.current && mediaStream && !isVideoStopped) {
-      videoConsoleRef.current.srcObject = mediaStream;
-    }
-  }, [mediaStream, isVideoStopped, layoutMode]);
+  }, [mediaStream, isVideoStopped, layoutMode, activeSpeaker, cameraAvailable]);
 
   // Real-time Candidate Microphone Activity Detection (Web Audio API)
   useEffect(() => {
     if (isMuted) {
       setIsCandidateSpeaking(false);
+      setCandidateSpotlightHold(false);
+      if (candidateSpotlightTimerRef.current) clearTimeout(candidateSpotlightTimerRef.current);
       return;
     }
 
@@ -337,10 +305,15 @@ export function LivePracticeView({
           if (avg > 13) {
             setIsCandidateSpeaking(true);
             setActiveSpeaker('candidate');
+            setCandidateSpotlightHold(true);
             if (speakingTimerRef.current) clearTimeout(speakingTimerRef.current);
             speakingTimerRef.current = setTimeout(() => {
               setIsCandidateSpeaking(false);
             }, 750);
+            if (candidateSpotlightTimerRef.current) clearTimeout(candidateSpotlightTimerRef.current);
+            candidateSpotlightTimerRef.current = setTimeout(() => {
+              setCandidateSpotlightHold(false);
+            }, 2500);
           }
 
           micAnimFrameRef.current = requestAnimationFrame(checkVolume);
@@ -358,6 +331,7 @@ export function LivePracticeView({
       cancelled = true;
       if (micAnimFrameRef.current) cancelAnimationFrame(micAnimFrameRef.current);
       if (speakingTimerRef.current) clearTimeout(speakingTimerRef.current);
+      if (candidateSpotlightTimerRef.current) clearTimeout(candidateSpotlightTimerRef.current);
       if (audioContextRef.current && audioContextRef.current.state !== 'closed') {
         void audioContextRef.current.close().catch(() => {});
       }
@@ -369,7 +343,7 @@ export function LivePracticeView({
 
   // Countdown Interval
   useEffect(() => {
-    if (!isTimerRunning) return;
+    if (!isTimerRunning || interviewStatus === 'completed') return;
     const interval = setInterval(() => {
       setSecondsRemaining((prev) => {
         if (prev <= 1) {
@@ -380,7 +354,18 @@ export function LivePracticeView({
       });
     }, 1000);
     return () => clearInterval(interval);
-  }, [isTimerRunning]);
+  }, [isTimerRunning, interviewStatus]);
+
+  useEffect(() => {
+    if (
+      secondsRemaining === 0 &&
+      !timeUpTriggeredRef.current &&
+      interviewStatus !== 'completed'
+    ) {
+      timeUpTriggeredRef.current = true;
+      void handleEndSession();
+    }
+  }, [secondsRemaining, interviewStatus]);
 
   // Format MM:SS
   const formatTime = (totalSecs: number) => {
@@ -443,6 +428,9 @@ export function LivePracticeView({
       answerBufferRef.current = '';
       finalTranscriptRef.current = '';
       interimTranscriptRef.current = '';
+      roundWordsRef.current = [];
+      speechStartTsRef.current = 0;
+      setLiveSpeechStats(computeSegmentSpeechStats('', [], 0));
       setLiveTranscript('');
 
       socket.onopen = () => {
@@ -465,17 +453,36 @@ export function LivePracticeView({
         if (data.type === 'transcript' || data.type === 'transcript_partial' || data.type === 'transcript_final' || data.type === 'utterance_end' || data.type === 'UtteranceEnd') {
           const text = String(data.transcript || '').trim();
           if (text) {
+            if (!speechStartTsRef.current) {
+              speechStartTsRef.current = Date.now();
+            }
             if (data.is_final || data.type === 'transcript_final') {
               // Deepgram final results are discrete segments. Add each segment once;
               // interim results are displayed separately and never appended twice.
               const current = finalTranscriptRef.current;
               if (!current.endsWith(text)) finalTranscriptRef.current = `${current} ${text}`.trim();
+              if (Array.isArray(data.words)) {
+                const parsedWords: WordTiming[] = data.words
+                  .filter((w: any) => w && typeof w.word === 'string')
+                  .map((w: any) => ({
+                    word: w.word,
+                    start: Number(w.start) || 0,
+                    end: Number(w.end) || 0,
+                  }));
+                roundWordsRef.current = [...roundWordsRef.current, ...parsedWords];
+              }
               interimTranscriptRef.current = '';
             } else {
               interimTranscriptRef.current = text;
             }
             answerBufferRef.current = [finalTranscriptRef.current, interimTranscriptRef.current].filter(Boolean).join(' ').trim();
             setLiveTranscript(answerBufferRef.current);
+            const elapsedSec = speechStartTsRef.current
+              ? Math.max(0.5, (Date.now() - speechStartTsRef.current) / 1000)
+              : 0;
+            setLiveSpeechStats(
+              computeSegmentSpeechStats(answerBufferRef.current, roundWordsRef.current, elapsedSec)
+            );
             if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current);
             // Deepgram speech_final is the best endpoint signal; endpointing also
             // catches pauses when speech_final is delayed or omitted.
@@ -509,17 +516,40 @@ export function LivePracticeView({
     }
   };
 
+  const recordCurrentSpeechSegment = (transcriptText: string) => {
+    const cleaned = transcriptText.trim();
+    if (!cleaned) return;
+    const elapsedSec = speechStartTsRef.current
+      ? Math.max(1, (Date.now() - speechStartTsRef.current) / 1000)
+      : undefined;
+    speechSegmentsRef.current.push({
+      transcript: cleaned,
+      words: [...roundWordsRef.current],
+      durationSec: elapsedSec,
+    });
+    roundWordsRef.current = [];
+    speechStartTsRef.current = 0;
+    setLiveSpeechStats(computeSegmentSpeechStats('', [], 0));
+  };
+
   const finalizeSpokenAnswer = async (text: string) => {
     if (!sessionId || processingAnswerRef.current || !text.trim()) return;
     processingAnswerRef.current = true;
+    recordCurrentSpeechSegment(text);
     if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current);
     setInterviewStatus('processing');
+    setActiveSpeaker('observer');
     setIsMuted(true);
     stopSTT();
     try {
       const result = await submitLiveAnswer(sessionId, text.trim());
       if (interviewRound === 5 && codeSubmitted) {
-        const evaluation = await completeLiveInterview(sessionId);
+        const visionSummary = vision.getSummary();
+        const speechSummary = aggregateSessionSpeechAnalytics(speechSegmentsRef.current);
+        const evaluation = await completeLiveInterview(sessionId, {
+          vision_analytics: visionSummary,
+          speech_analytics: speechSummary,
+        });
         setLastEvaluation({
           verdict: evaluation.overall_score >= 70 ? 'Accepted' : evaluation.overall_score >= 45 ? 'Needs Improvement' : 'Rejected',
           score: evaluation.overall_score,
@@ -541,7 +571,18 @@ export function LivePracticeView({
           evaluation,
           codeProblem: evaluation.coding_problem,
           codeReview: evaluation.code_review,
+          visionSummary,
+          speechSummary,
         });
+        return;
+      }
+      if (result.explanation_saved) {
+        setLiveTranscript('');
+        answerBufferRef.current = '';
+        finalTranscriptRef.current = '';
+        interimTranscriptRef.current = '';
+        setInterviewerSubtitle('Please write and submit your solution in the code editor, then explain your approach.');
+        setInterviewStatus('listening');
         return;
       }
       const newQA: QuestionResponse = { id: `${sessionId}-${interviewRound}`, question: liveQuestion, response: text.trim() };
@@ -549,15 +590,20 @@ export function LivePracticeView({
       setCompletedQuestions(allQuestions);
       setInterviewRound(result.round);
       setLiveQuestion(result.question || '');
-      setInterviewerSubtitle(result.question || '');
+      if (result.round <= 1) {
+        setModeratorSubtitle(result.question || '');
+      } else {
+        setInterviewerSubtitle(result.question || '');
+      }
       setLiveTranscript('');
       answerBufferRef.current = '';
       finalTranscriptRef.current = '';
       interimTranscriptRef.current = '';
       if (result.round_type === 'coding' && result.coding_problem) {
         setLayoutMode('code');
+        setActiveCodingProblem(result.coding_problem);
         setSelectedLanguage(result.coding_problem.language || 'python');
-        setCodeContent(result.coding_problem.starter_code || '# Write your solution here\n');
+        setCodeContent('');
         setLiveQuestion(result.coding_problem.question);
         setInterviewerSubtitle(result.coding_problem.question);
         setAiAudioUrl(result.audio_url ? `${API_BASE}${result.audio_url}` : '');
@@ -582,17 +628,29 @@ export function LivePracticeView({
       setCompletedQuestions((prev) => [...prev, { id: `${sessionId}-${interviewRound}-skip`, question: liveQuestion, response: '[Skipped]' }]);
       setInterviewRound(result.round);
       setLiveQuestion(result.question || '');
-      setInterviewerSubtitle(result.question || '');
+      if (result.round <= 1) {
+        setModeratorSubtitle(result.question || '');
+      } else {
+        setInterviewerSubtitle(result.question || '');
+      }
       if (result.round_type === 'coding' && result.coding_problem) {
         setLayoutMode('code');
+        setActiveCodingProblem(result.coding_problem);
         setSelectedLanguage(result.coding_problem.language || 'python');
-        setCodeContent(result.coding_problem.starter_code || '# Write your solution here\n');
+        setCodeContent('');
         setLiveQuestion(result.coding_problem.question);
+        setInterviewerSubtitle(result.coding_problem.question);
         setAiAudioUrl(result.audio_url ? `${API_BASE}${result.audio_url}` : '');
       } else {
         setAiAudioUrl(`${API_BASE}${result.audio_url || ''}`);
       }
-      setLiveTranscript(''); answerBufferRef.current = ''; finalTranscriptRef.current = '';
+      setLiveTranscript('');
+      answerBufferRef.current = '';
+      finalTranscriptRef.current = '';
+      interimTranscriptRef.current = '';
+      roundWordsRef.current = [];
+      speechStartTsRef.current = 0;
+      setLiveSpeechStats(computeSegmentSpeechStats('', [], 0));
     } catch (error) {
       setInterviewError(error instanceof Error ? error.message : 'Could not skip this question.');
     } finally { setIsSkipping(false); }
@@ -606,7 +664,7 @@ export function LivePracticeView({
     audioRef.current.src = url;
     audioRef.current.load();
     setInterviewStatus('speaking');
-    const speaker = interviewRound === 0 ? 'moderator' : 'interviewer';
+    const speaker = interviewRound <= 1 ? 'moderator' : 'interviewer';
     setActiveSpeaker(speaker);
     setIsAiSpeaking(true);
     try {
@@ -614,7 +672,7 @@ export function LivePracticeView({
       setInterviewError('');
     } catch (error) {
       console.warn('Browser blocked autoplay:', error);
-      setInterviewError('Browser blocked AI audio. Use Play AI question once to continue.');
+      setInterviewError('Browser blocked AI audio. Use Replay AI question once to continue.');
       setIsAiSpeaking(false);
     }
   };
@@ -625,10 +683,14 @@ export function LivePracticeView({
     const start = async () => {
       try {
         setInterviewStatus('starting');
-        const result = await startLiveInterview(sessionId, track.title, difficulty);
+        const result = await startLiveInterview(sessionId, track.title);
         setInterviewRound(result.round);
         setLiveQuestion(result.question || '');
-        setInterviewerSubtitle(result.question || '');
+        if (result.round <= 1) {
+          setModeratorSubtitle(result.question || '');
+        } else {
+          setInterviewerSubtitle(result.question || '');
+        }
         const url = `${API_BASE}${result.audio_url || ''}`;
         setAiAudioUrl(url);
       } catch (error) {
@@ -646,6 +708,20 @@ export function LivePracticeView({
 
   useEffect(() => {
     if (!aiAudioUrl || interviewStatus === 'completed') return;
+    const prefs = loadPreferences();
+    if (!prefs.enableVoiceSynth) {
+      setIsAiSpeaking(false);
+      setActiveSpeaker('candidate');
+      if (!manualMuteRef.current) {
+        setIsMuted(false);
+        setInterviewStatus('listening');
+        window.setTimeout(() => { void startListening(); }, 150);
+      } else {
+        setIsMuted(true);
+        setInterviewStatus('listening');
+      }
+      return;
+    }
     void playQuestionAudio(aiAudioUrl);
   }, [aiAudioUrl]);
 
@@ -654,7 +730,7 @@ export function LivePracticeView({
     if (!audio) return;
     const onPlay = () => {
       setIsAiSpeaking(true);
-      if (interviewRound === 0) {
+      if (interviewRound <= 1) {
         setActiveSpeaker('moderator');
       } else {
         setActiveSpeaker('interviewer');
@@ -691,10 +767,19 @@ export function LivePracticeView({
   const handleEndSession = async () => {
     stopSTT();
     if (audioRef.current) audioRef.current.pause();
+    const pendingTranscript = (finalTranscriptRef.current || answerBufferRef.current).trim();
+    if (pendingTranscript) {
+      recordCurrentSpeechSegment(pendingTranscript);
+    }
+    const visionSummary = vision.getSummary();
+    const speechSummary = aggregateSessionSpeechAnalytics(speechSegmentsRef.current);
     let evaluation: InterviewEvaluation | undefined;
     if (sessionId) {
       try {
-        evaluation = await completeLiveInterview(sessionId);
+        evaluation = await completeLiveInterview(sessionId, {
+          vision_analytics: visionSummary,
+          speech_analytics: speechSummary,
+        });
       } catch (error) {
         setInterviewError(`Could not generate the full review: ${error instanceof Error ? error.message : String(error)}`);
       }
@@ -710,12 +795,19 @@ export function LivePracticeView({
       evaluation,
       codeProblem: evaluation?.coding_problem,
       codeReview: evaluation?.code_review,
+      visionSummary,
+      speechSummary,
     });
   };
 
   // Run Code — real backend sandbox execution
   const handleRunCode = async () => {
     if (isExecuting) return;
+    if (!codeContent.trim()) {
+      setConsoleTab('console');
+      setCodeOutput('> Please write your code in the editor before running.');
+      return;
+    }
     setIsExecuting(true);
     const customInput = customInputEnabled ? customInputText : '';
     setCodeOutput('Running in sandbox...');
@@ -738,15 +830,20 @@ export function LivePracticeView({
     }
   };
 
-  // Submit Code — real AI code evaluation via backend
+  // Submit Code — real AI code evaluation via backend (strictly for code editor submissions)
   const handleSubmitCode = async () => {
     if (isExecuting || !sessionId) return;
+    if (!codeContent.trim()) {
+      setConsoleTab('console');
+      setCodeOutput('> Please write your solution in the editor before submitting.');
+      return;
+    }
     setIsExecuting(true);
     setCodeOutput('Submitting to AI evaluator...');
     try {
       const submission = await apiSubmitCode(sessionId, codeContent, selectedLanguage);
       const review = submission.review;
-      const evaluation: EvaluateCodeResult = {
+      const evaluation: EvaluateCodeResult & { results?: CodeTestResult[] } = {
         verdict: review.verdict === 'Accepted' ? 'Accepted' : review.score >= 50 ? 'Needs Improvement' : 'Rejected',
         score: review.score,
         summary: review.summary,
@@ -754,19 +851,20 @@ export function LivePracticeView({
         improvements: review.improvements || [],
         time_complexity: review.time_complexity || 'Not estimated',
         space_complexity: review.space_complexity || 'Not estimated',
+        results: submission.results || [],
       };
       setLastEvaluation(evaluation);
       setCodeSubmitted(true);
+      const passedCount = submission.results?.filter((r) => r.passed).length ?? review.tests_passed ?? 0;
+      const totalCount = submission.results?.length ?? review.tests_total ?? 0;
       const verdictIcon = evaluation.verdict === 'Accepted' ? '✓' : evaluation.verdict === 'Rejected' ? '✗' : '△';
       const lines: string[] = [
-        `${verdictIcon} Verdict: ${evaluation.verdict} (Score: ${evaluation.score}/100)`,
+        `${verdictIcon} Verdict: ${evaluation.verdict} (Score: ${evaluation.score}/100 | Tests Passed: ${passedCount}/${totalCount})`,
         ``,
         `${evaluation.summary}`,
         ``,
         `Time Complexity:  ${evaluation.time_complexity}`,
         `Space Complexity: ${evaluation.space_complexity}`,
-        `Estimated Runtime: ${evaluation.runtime_estimate}`,
-        `Estimated Memory:  ${evaluation.memory_estimate}`,
       ];
       if (evaluation.strengths.length > 0) {
         lines.push('', 'Strengths:');
@@ -777,23 +875,19 @@ export function LivePracticeView({
         evaluation.improvements.forEach((s) => lines.push('  → ' + s));
       }
       setCodeOutput(lines.join('\n'));
-      setSubmissions((prev) => [
-        {
-          id: 'sub-' + Date.now(),
-          status: evaluation.verdict,
-          runtime: evaluation.runtime_estimate || '—',
-          memory: evaluation.memory_estimate || '—',
-          timestamp: 'Just now',
-          score: evaluation.score,
-        },
-        ...prev,
-      ]);
-      setActiveTab('submissions');
+      setConsoleTab('testcases');
       setLiveQuestion('Now explain your solution, why you chose this approach, and its time and space complexity.');
       setInterviewerSubtitle('Please explain your submitted code aloud.');
+      setActiveSpeaker('candidate');
       setAiAudioUrl('');
       setInterviewStatus('listening');
-      setLiveTranscript(''); answerBufferRef.current = ''; finalTranscriptRef.current = '';
+      setLiveTranscript('');
+      answerBufferRef.current = '';
+      finalTranscriptRef.current = '';
+      interimTranscriptRef.current = '';
+      roundWordsRef.current = [];
+      speechStartTsRef.current = 0;
+      setLiveSpeechStats(computeSegmentSpeechStats('', [], 0));
       setLayoutMode('video');
       if (!isMuted) void startListening();
     } catch (err) {
@@ -803,13 +897,52 @@ export function LivePracticeView({
     }
   };
 
-  const difficultyDisplay =
-    difficulty === 'Beginner' ? 'Easy' : difficulty === 'Advanced' ? 'Hard' : 'Medium';
+  const editorFilename =
+    selectedLanguage === 'javascript'
+      ? 'main.js'
+      : selectedLanguage === 'typescript'
+      ? 'main.ts'
+      : selectedLanguage === 'java'
+      ? 'Main.java'
+      : selectedLanguage === 'cpp'
+      ? 'main.cpp'
+      : 'main.py';
 
   const isUserSpeaking = isCandidateSpeaking && !isMuted;
   const isModeratorSpeaking = isAiSpeaking && activeSpeaker === 'moderator';
-  const isInterviewerSpeaking =
-    isAiSpeaking && (activeSpeaker === 'interviewer' || (interviewRound > 0 && isAiSpeaking));
+  const isInterviewerSpeaking = isAiSpeaking && activeSpeaker === 'interviewer';
+
+  // Null in normal/idle state -> renders classic 2x2 grid with all 4 panels visible.
+  // Automatically spotlights whoever is actively speaking on left 2/3 stage while
+  // keeping all other 3 AI/user camera panels stacked visibly on the right.
+  const spotlightSpeaker: 'moderator' | 'interviewer' | 'candidate' | null =
+    isModeratorSpeaking
+      ? 'moderator'
+      : isInterviewerSpeaking
+      ? 'interviewer'
+      : !isMuted && (isUserSpeaking || candidateSpotlightHold)
+      ? 'candidate'
+      : null;
+
+  const panelOrder: Array<'moderator' | 'interviewer' | 'candidate' | 'observer'> = [
+    'moderator',
+    'interviewer',
+    'candidate',
+    'observer',
+  ];
+  const nonSpotlightPanels = spotlightSpeaker
+    ? panelOrder.filter((p) => p !== spotlightSpeaker)
+    : [];
+  const sideStackSlots = [
+    'col-start-3 row-start-1',
+    'col-start-3 row-start-2',
+    'col-start-3 row-start-3',
+  ];
+  const getGridTileClass = (panel: 'moderator' | 'interviewer' | 'candidate' | 'observer') => {
+    if (!spotlightSpeaker) return '';
+    if (panel === spotlightSpeaker) return 'col-span-2 row-span-3 col-start-1 row-start-1';
+    return sideStackSlots[nonSpotlightPanels.indexOf(panel)] || '';
+  };
 
   // Helper for Zoom & Discord style speaking aura and glowing halo
   const getSpeakingBorder = (isSpeaking: boolean, isSelected: boolean) => {
@@ -857,13 +990,10 @@ export function LivePracticeView({
               <h2 className="text-sm font-bold text-slate-900 tracking-tight leading-none">
                 {track.title} Mock Interview
               </h2>
-              <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-blue-50 text-blue-700 border border-blue-200/80">
-                {difficultyDisplay}
-              </span>
             </div>
 
             <div className="hidden md:flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200 text-xs font-semibold">
-              Round {interviewRound || 1} of 5
+              Round {interviewRound || 1} of 5 · Adaptive
             </div>
           </div>
 
@@ -876,401 +1006,219 @@ export function LivePracticeView({
         <div className="flex-1 flex overflow-hidden min-h-0">
           {/* CENTER INTERVIEW STAGE */}
           <div className="flex-1 flex flex-col min-w-0 bg-[#F4F6F9] overflow-hidden">
-            {/* ── MODE 1: VIDEO CONFERENCE VIEW (GRID & SPEAKER MODES) ── */}
+            {/* ── MODE 1: MULTI-AGENT VIDEO CONFERENCE (2x2 NORMALLY, AUTO-SPOTLIGHT WHEN SPEAKING) ── */}
             {layoutMode === 'video' && (
-              <div className="flex-1 p-4 flex flex-col justify-between overflow-hidden min-h-0">
-                {conferenceViewMode === 'grid' ? (
-                  <div className="flex-1 grid grid-cols-2 grid-rows-2 gap-3.5 min-h-0">
-                    {/* 1. TOP LEFT: MODERATOR */}
-                    <div
-                      onClick={() => setActiveSpeaker('moderator')}
-                      className={`relative rounded-2xl overflow-hidden bg-slate-900 border cursor-pointer transition-all duration-200 shadow-xs ${getSpeakingBorder(
-                        isModeratorSpeaking,
-                        activeSpeaker === 'moderator'
-                      )}`}
-                      title="Click to spotlight Moderator"
-                    >
-                      {isModeratorSpeaking && (
-                        <div className="absolute inset-0 rounded-2xl border-2 border-emerald-400 animate-ping opacity-30 pointer-events-none z-10" />
-                      )}
-                      <img
-                        src="/avatars/moderator.jpg"
-                        alt="Moderator Robot"
-                        className="w-full h-full object-cover"
-                      />
+              <div className="flex-1 p-4 flex flex-col justify-between overflow-hidden min-h-0 gap-2.5">
+                <div
+                  className={`flex-1 grid min-h-0 transition-all duration-300 ${
+                    spotlightSpeaker
+                      ? 'grid-cols-3 grid-rows-3 gap-3'
+                      : 'grid-cols-2 grid-rows-2 gap-3.5'
+                  }`}
+                >
+                  {/* 1. MODERATOR PANEL */}
+                  <div
+                    className={`relative rounded-2xl overflow-hidden bg-slate-900 border transition-all duration-300 shadow-xs min-h-0 ${getGridTileClass(
+                      'moderator'
+                    )} ${getSpeakingBorder(isModeratorSpeaking, spotlightSpeaker === 'moderator')}`}
+                  >
+                    {isModeratorSpeaking && (
+                      <div className="absolute inset-0 rounded-2xl border-2 border-emerald-400 animate-ping opacity-30 pointer-events-none z-10" />
+                    )}
+                    <img
+                      src="/avatars/moderator.jpg"
+                      alt="Moderator Robot"
+                      className="w-full h-full object-cover"
+                    />
 
-                      <div className="absolute bottom-3 left-3 flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-black/70 backdrop-blur-md border border-white/10 shadow-md z-20">
-                        <div className="w-5 h-5 rounded-md bg-emerald-500/20 flex items-center justify-center text-emerald-400">
-                          <Mic className="w-3 h-3" />
-                        </div>
-                        <div className="flex flex-col leading-tight">
-                          <span className="text-xs font-bold text-white leading-none">
-                            Moderator
-                          </span>
-                        </div>
+                    <div className="absolute bottom-2.5 left-2.5 flex items-center gap-2 px-2.5 py-1 rounded-lg bg-black/70 backdrop-blur-md border border-white/10 shadow-md z-20">
+                      <div className="w-4 h-4 rounded-md bg-emerald-500/20 flex items-center justify-center text-emerald-400">
+                        <Mic className="w-2.5 h-2.5" />
                       </div>
+                      <span className="text-xs font-bold text-white leading-none">
+                        Moderator
+                      </span>
+                    </div>
 
-                      {/* Speaking Equalizer Badge Top Right */}
-                      {isModeratorSpeaking && (
-                        <div className="absolute top-3 right-3 z-20">
-                          {renderSpeakingEqualizer()}
-                        </div>
-                      )}
+                    {isModeratorSpeaking && (
+                      <div className="absolute top-2.5 right-2.5 z-20">
+                        {renderSpeakingEqualizer()}
+                      </div>
+                    )}
 
-                      <div className="absolute bottom-3 left-1/2 -translate-x-1/2 max-w-[80%] px-3.5 py-1.5 rounded-xl bg-black/80 backdrop-blur-md border border-white/15 text-[11px] text-neutral-100 text-center shadow-xl leading-snug z-20">
+                    {(spotlightSpeaker === null || spotlightSpeaker === 'moderator') && (
+                      <div className="absolute bottom-2.5 left-1/2 -translate-x-1/2 max-w-[78%] px-3 py-1 rounded-xl bg-black/80 backdrop-blur-md border border-white/15 text-[11px] text-neutral-100 text-center shadow-xl leading-snug z-20 line-clamp-2">
                         {moderatorSubtitle}
                       </div>
+                    )}
+                  </div>
+
+                  {/* 2. TECHNICAL INTERVIEWER PANEL */}
+                  <div
+                    className={`relative rounded-2xl overflow-hidden bg-slate-900 border transition-all duration-300 shadow-xs min-h-0 ${getGridTileClass(
+                      'interviewer'
+                    )} ${getSpeakingBorder(isInterviewerSpeaking, spotlightSpeaker === 'interviewer')}`}
+                  >
+                    {isInterviewerSpeaking && (
+                      <div className="absolute inset-0 rounded-2xl border-2 border-emerald-400 animate-ping opacity-30 pointer-events-none z-10" />
+                    )}
+                    <img
+                      src="/avatars/interviewer.jpg"
+                      alt="Technical Interviewer Robot"
+                      className="w-full h-full object-cover"
+                    />
+
+                    <div className="absolute bottom-2.5 left-2.5 flex items-center gap-2 px-2.5 py-1 rounded-lg bg-black/70 backdrop-blur-md border border-white/10 shadow-md z-20">
+                      <div className="w-4 h-4 rounded-md bg-neutral-800 flex items-center justify-center text-white">
+                        <Mic className="w-2.5 h-2.5" />
+                      </div>
+                      <span className="text-xs font-bold text-white leading-none">
+                        Technical Interviewer
+                      </span>
                     </div>
 
-                    {/* 2. TOP RIGHT: TECHNICAL INTERVIEWER */}
-                    <div
-                      onClick={() => setActiveSpeaker('interviewer')}
-                      className={`relative rounded-2xl overflow-hidden bg-slate-900 border cursor-pointer transition-all duration-200 shadow-xs ${getSpeakingBorder(
-                        isInterviewerSpeaking,
-                        activeSpeaker === 'interviewer'
-                      )}`}
-                      title="Click to spotlight Technical Interviewer"
-                    >
-                      {isInterviewerSpeaking && (
-                        <div className="absolute inset-0 rounded-2xl border-2 border-emerald-400 animate-ping opacity-30 pointer-events-none z-10" />
-                      )}
-                      <img
-                        src="/avatars/interviewer.jpg"
-                        alt="Technical Interviewer Robot"
-                        className="w-full h-full object-cover"
-                      />
-
-                      <div className="absolute bottom-3 left-3 flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-black/70 backdrop-blur-md border border-white/10 shadow-md z-20">
-                        <div className="w-5 h-5 rounded-md bg-neutral-800 flex items-center justify-center text-white">
-                          <Mic className="w-3 h-3" />
-                        </div>
-                        <div className="flex flex-col leading-tight">
-                          <span className="text-xs font-bold text-white leading-none">
-                            Technical Interviewer
-                          </span>
-                        </div>
+                    {isInterviewerSpeaking && (
+                      <div className="absolute top-2.5 right-2.5 z-20">
+                        {renderSpeakingEqualizer()}
                       </div>
+                    )}
 
-                      {/* Speaking Equalizer Badge Top Right */}
-                      {isInterviewerSpeaking && (
-                        <div className="absolute top-3 right-3 z-20">
-                          {renderSpeakingEqualizer()}
-                        </div>
-                      )}
-
-                      <div className="absolute bottom-3 left-1/2 -translate-x-1/2 max-w-[80%] px-3.5 py-1.5 rounded-xl bg-black/80 backdrop-blur-md border border-white/15 text-[11px] text-neutral-100 text-center shadow-xl leading-snug z-20">
+                    {(spotlightSpeaker === null || spotlightSpeaker === 'interviewer') && (
+                      <div className="absolute bottom-2.5 left-1/2 -translate-x-1/2 max-w-[78%] px-3 py-1 rounded-xl bg-black/80 backdrop-blur-md border border-white/15 text-[11px] text-neutral-100 text-center shadow-xl leading-snug z-20 line-clamp-2">
                         {interviewerSubtitle}
                       </div>
-                    </div>
+                    )}
+                  </div>
 
-                    {/* 3. BOTTOM LEFT: CANDIDATE WEBCAM + THE ONLY OPEN VS CODE BUTTON */}
-                    <div
-                      onClick={() => setActiveSpeaker('candidate')}
-                      className={`relative rounded-2xl overflow-hidden bg-slate-900 border cursor-pointer transition-all duration-200 shadow-xs ${getSpeakingBorder(
-                        isUserSpeaking,
-                        activeSpeaker === 'candidate'
-                      )}`}
-                      title="Click to spotlight Candidate"
-                    >
-                      {isUserSpeaking && (
-                        <div className="absolute inset-0 rounded-2xl border-2 border-emerald-400 animate-ping opacity-30 pointer-events-none z-10" />
-                      )}
+                  {/* 3. CANDIDATE PANEL (PERSISTENT WEBCAM + MEDIAPIPE FACE MESH) */}
+                  <div
+                    className={`relative rounded-2xl overflow-hidden bg-slate-900 border transition-all duration-300 shadow-xs min-h-0 ${getGridTileClass(
+                      'candidate'
+                    )} ${getSpeakingBorder(isUserSpeaking, spotlightSpeaker === 'candidate')}`}
+                  >
+                    {isUserSpeaking && (
+                      <div className="absolute inset-0 rounded-2xl border-2 border-emerald-400 animate-ping opacity-30 pointer-events-none z-10" />
+                    )}
 
-                      {/* Real Live Webcam Feed OR Standby State */}
-                      {cameraAvailable && !isVideoStopped && mediaStream ? (
+                    {isLiveCameraActive ? (
+                      <>
                         <video
-                          ref={videoConferenceRef}
+                          ref={(el) => {
+                            videoConferenceRef.current = el;
+                            if (el && mediaStream && el.srcObject !== mediaStream) {
+                              el.srcObject = mediaStream;
+                            }
+                            if (layoutMode === 'video') activeVideoRef.current = el;
+                          }}
                           autoPlay
                           playsInline
                           muted
                           className="w-full h-full object-cover -scale-x-100"
                         />
-                      ) : (
-                        <div className="w-full h-full bg-[#121620] flex flex-col items-center justify-center gap-2.5 p-6 text-center select-none">
-                          <div className="w-16 h-16 rounded-full bg-gradient-to-tr from-blue-600 to-indigo-600 flex items-center justify-center text-white text-xl font-bold shadow-md">
-                            {userName ? userName.charAt(0).toUpperCase() : 'U'}
-                          </div>
-                          <div className="flex flex-col items-center gap-0.5">
-                            <span className="text-xs font-semibold text-slate-200">
-                              {isVideoStopped ? 'Camera is Turned Off' : 'Camera Standby'}
-                            </span>
-                            <span className="text-[11px] text-slate-400">
-                              Turn on camera to appear live in the session
-                            </span>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => void activateCamera()}
-                            className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 active:scale-95 text-white text-xs font-bold shadow-md transition-all cursor-pointer"
-                          >
-                            <Video className="w-3.5 h-3.5" />
-                            <span>Turn On Camera</span>
-                          </button>
-                        </div>
-                      )}
-
-                      {/* Candidate Identity Pill (Bottom Left) */}
-                      <div className="absolute bottom-3 left-3 flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-black/70 backdrop-blur-md border border-white/10 shadow-md z-20">
-                        <div
-                          className={`w-5 h-5 rounded-md flex items-center justify-center ${
-                            isMuted
-                              ? 'bg-red-500/20 text-red-400'
-                              : 'bg-emerald-500/20 text-emerald-400'
-                          }`}
-                        >
-                          {isMuted ? <MicOff className="w-3 h-3" /> : <Mic className="w-3 h-3" />}
-                        </div>
-                        <div className="flex flex-col leading-tight">
-                          <span className="text-xs font-bold text-white leading-none">
-                            You
-                          </span>
-                          <span className="text-[10px] text-neutral-300 leading-none">
-                            Candidate
-                          </span>
-                        </div>
-                      </div>
-
-                      {/* Speaking Equalizer Badge Top Right */}
-                      {isUserSpeaking && (
-                        <div className="absolute top-3 right-3 z-20">
-                          {renderSpeakingEqualizer()}
-                        </div>
-                      )}
-
-                      {/* Live Transcript / Speech Subtitle */}
-                      {liveTranscript && (
-                        <div className="absolute bottom-16 left-1/2 -translate-x-1/2 max-w-[80%] px-3.5 py-1.5 rounded-xl bg-black/85 backdrop-blur-md border border-emerald-400/50 text-[11px] text-emerald-200 text-center shadow-xl leading-snug z-20">
-                          "{liveTranscript}"
-                        </div>
-                      )}
-
-
-                    </div>
-
-                    {/* 4. BOTTOM RIGHT: OBSERVER */}
-                    <div className="relative rounded-2xl overflow-hidden bg-slate-900 border border-slate-200/90 shadow-xs">
-                      <img
-                        src="/avatars/observer.jpg"
-                        alt="Observer Robot"
-                        className="w-full h-full object-cover"
-                      />
-
-                      <div className="absolute bottom-3 left-3 flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-black/70 backdrop-blur-md border border-white/10 shadow-md">
-                        <div className="w-5 h-5 rounded-md bg-red-500/20 flex items-center justify-center text-red-400">
-                          <MicOff className="w-3 h-3" />
-                        </div>
-                        <div className="flex flex-col leading-tight">
-                          <span className="text-xs font-bold text-white leading-none">
-                            Observer
-                          </span>
-                        </div>
-                      </div>
-
-                      <div className="absolute bottom-3 right-3 flex items-center gap-2 px-3 py-1.5 rounded-lg bg-black/70 backdrop-blur-md border border-white/10 shadow-md text-xs font-medium text-neutral-200">
-                        <div className="flex items-center gap-0.5 h-3">
-                          <span className="w-0.5 h-1.5 bg-blue-400 rounded-full animate-pulse" />
-                          <span className="w-0.5 h-3 bg-blue-400 rounded-full animate-pulse delay-75" />
-                          <span className="w-0.5 h-2 bg-blue-300 rounded-full animate-pulse delay-150" />
-                        </div>
-                        <span className="text-[11px] text-neutral-200">Observing...</span>
-                      </div>
-                    </div>
-                  </div>
-                ) : (
-                  /* ── ACTIVE SPEAKER SPOTLIGHT VIEW (Zoom / Discord style single active camera on stage) ── */
-                  <div className="flex-1 flex flex-col gap-3 min-h-0 overflow-hidden">
-                    {/* Top Participants Strip */}
-                    <div className="flex items-center gap-2.5 overflow-x-auto pb-1 shrink-0">
-                      {/* Moderator Pill */}
-                      <button
-                        type="button"
-                        onClick={() => setActiveSpeaker('moderator')}
-                        className={`flex items-center gap-2 px-3.5 py-2 rounded-xl border transition-all cursor-pointer ${
-                          activeSpeaker === 'moderator'
-                            ? 'bg-slate-900 border-blue-500 text-white shadow-xs'
-                            : isModeratorSpeaking
-                            ? 'bg-slate-900 border-emerald-400 text-emerald-300 ring-2 ring-emerald-500/50'
-                            : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
-                        }`}
-                      >
-                        <img src="/avatars/moderator.jpg" alt="Moderator" className="w-5 h-5 rounded-full object-cover" />
-                        <span className="text-xs font-bold">Moderator</span>
-                        {isModeratorSpeaking && <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping" />}
-                      </button>
-
-                      {/* Interviewer Pill */}
-                      <button
-                        type="button"
-                        onClick={() => setActiveSpeaker('interviewer')}
-                        className={`flex items-center gap-2 px-3.5 py-2 rounded-xl border transition-all cursor-pointer ${
-                          activeSpeaker === 'interviewer'
-                            ? 'bg-slate-900 border-blue-500 text-white shadow-xs'
-                            : isInterviewerSpeaking
-                            ? 'bg-slate-900 border-emerald-400 text-emerald-300 ring-2 ring-emerald-500/50'
-                            : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
-                        }`}
-                      >
-                        <img src="/avatars/interviewer.jpg" alt="Interviewer" className="w-5 h-5 rounded-full object-cover" />
-                        <span className="text-xs font-bold">Technical Interviewer</span>
-                        {isInterviewerSpeaking && <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping" />}
-                      </button>
-
-                      {/* Candidate Pill */}
-                      <button
-                        type="button"
-                        onClick={() => setActiveSpeaker('candidate')}
-                        className={`flex items-center gap-2 px-3.5 py-2 rounded-xl border transition-all cursor-pointer ${
-                          activeSpeaker === 'candidate'
-                            ? 'bg-slate-900 border-blue-500 text-white shadow-xs'
-                            : isUserSpeaking
-                            ? 'bg-slate-900 border-emerald-400 text-emerald-300 ring-2 ring-emerald-500/50'
-                            : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
-                        }`}
-                      >
-                        <div className="w-5 h-5 rounded-full bg-blue-600 text-white flex items-center justify-center text-[10px] font-bold">
+                        <FaceTrackingOverlay
+                          faceResult={vision.faceResult}
+                          poseResult={vision.poseResult}
+                          videoEl={videoConferenceRef.current}
+                          mirrored={true}
+                          compact={spotlightSpeaker !== null && spotlightSpeaker !== 'candidate'}
+                        />
+                      </>
+                    ) : (
+                      <div className="w-full h-full bg-[#121620] flex flex-col items-center justify-center gap-2 p-4 text-center select-none">
+                        <div className="w-14 h-14 rounded-full bg-gradient-to-tr from-blue-600 to-indigo-600 flex items-center justify-center text-white text-lg font-bold shadow-md">
                           {userName ? userName.charAt(0).toUpperCase() : 'U'}
                         </div>
-                        <span className="text-xs font-bold">You (Candidate)</span>
-                        {isUserSpeaking && <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping" />}
-                      </button>
+                        <span className="text-xs font-semibold text-slate-200">
+                          {isVideoStopped ? 'Camera is Turned Off' : 'Camera Standby'}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => void activateCamera()}
+                          className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 active:scale-95 text-white text-xs font-bold shadow-md transition-all cursor-pointer"
+                        >
+                          <Video className="w-3.5 h-3.5" />
+                          <span>Turn On Camera</span>
+                        </button>
+                      </div>
+                    )}
 
-                      {/* Observer Pill */}
-                      <button
-                        type="button"
-                        onClick={() => setActiveSpeaker('observer')}
-                        className={`flex items-center gap-2 px-3.5 py-2 rounded-xl border transition-all cursor-pointer ${
-                          activeSpeaker === 'observer'
-                            ? 'bg-slate-900 border-blue-500 text-white shadow-xs'
-                            : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                    {/* Candidate Identity Pill */}
+                    <div className="absolute bottom-2.5 left-2.5 flex items-center gap-2 px-2.5 py-1 rounded-lg bg-black/70 backdrop-blur-md border border-white/10 shadow-md z-20">
+                      <div
+                        className={`w-4 h-4 rounded-md flex items-center justify-center ${
+                          isMuted
+                            ? 'bg-red-500/20 text-red-400'
+                            : 'bg-emerald-500/20 text-emerald-400'
                         }`}
                       >
-                        <img src="/avatars/observer.jpg" alt="Observer" className="w-5 h-5 rounded-full object-cover" />
-                        <span className="text-xs font-bold">Observer</span>
-                      </button>
+                        {isMuted ? <MicOff className="w-2.5 h-2.5" /> : <Mic className="w-2.5 h-2.5" />}
+                      </div>
+                      <span className="text-xs font-bold text-white leading-none">
+                        You (Candidate)
+                      </span>
                     </div>
 
-                    {/* Main Active Speaker Stage */}
-                    <div className="flex-1 relative rounded-2xl overflow-hidden bg-slate-900 border min-h-0 shadow-sm">
-                      {activeSpeaker === 'candidate' && (
-                        <div className={`w-full h-full relative ${getSpeakingBorder(isUserSpeaking, true)}`}>
-                          {isUserSpeaking && (
-                            <div className="absolute inset-0 rounded-2xl border-2 border-emerald-400 animate-ping opacity-30 pointer-events-none z-10" />
-                          )}
-                          {cameraAvailable && !isVideoStopped && mediaStream ? (
-                            <video
-                              ref={videoConferenceRef}
-                              autoPlay
-                              playsInline
-                              muted
-                              className="w-full h-full object-cover -scale-x-100"
-                            />
-                          ) : (
-                            <div className="w-full h-full bg-[#121620] flex flex-col items-center justify-center gap-2.5 p-6 text-center select-none">
-                              <div className="w-20 h-20 rounded-full bg-gradient-to-tr from-blue-600 to-indigo-600 flex items-center justify-center text-white text-2xl font-bold shadow-md">
-                                {userName ? userName.charAt(0).toUpperCase() : 'U'}
-                              </div>
-                              <span className="text-xs font-semibold text-slate-200">
-                                {isVideoStopped ? 'Camera is Turned Off' : 'Camera Standby'}
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() => void activateCamera()}
-                                className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 active:scale-95 text-white text-xs font-bold shadow-md transition-all cursor-pointer"
-                              >
-                                <Video className="w-3.5 h-3.5" />
-                                <span>Turn On Camera</span>
-                              </button>
-                            </div>
-                          )}
+                    {isUserSpeaking && (
+                      <div className="absolute top-2.5 right-2.5 z-20">
+                        {renderSpeakingEqualizer()}
+                      </div>
+                    )}
 
-                          {/* Identity Pill */}
-                          <div className="absolute bottom-3 left-3 flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-black/70 backdrop-blur-md border border-white/10 shadow-md z-20">
-                            <div className={`w-5 h-5 rounded-md flex items-center justify-center ${isMuted ? 'bg-red-500/20 text-red-400' : 'bg-emerald-500/20 text-emerald-400'}`}>
-                              {isMuted ? <MicOff className="w-3 h-3" /> : <Mic className="w-3 h-3" />}
-                            </div>
-                            <span className="text-xs font-bold text-white">You (Candidate)</span>
-                          </div>
+                    {liveTranscript && (spotlightSpeaker === null || spotlightSpeaker === 'candidate') && (
+                      <div className="absolute bottom-12 left-1/2 -translate-x-1/2 max-w-[82%] px-3 py-1 rounded-xl bg-black/85 backdrop-blur-md border border-emerald-400/50 text-[11px] text-emerald-200 text-center shadow-xl leading-snug z-20 line-clamp-2">
+                        "{liveTranscript}"
+                      </div>
+                    )}
+                  </div>
 
-                          {/* Equalizer */}
-                          {isUserSpeaking && (
-                            <div className="absolute top-3 right-3 z-20">
-                              {renderSpeakingEqualizer()}
-                            </div>
-                          )}
+                  {/* 4. OBSERVER PANEL */}
+                  <div
+                    className={`relative rounded-2xl overflow-hidden bg-slate-900 border transition-all duration-300 shadow-xs min-h-0 ${getGridTileClass(
+                      'observer'
+                    )} ${
+                      interviewStatus === 'processing'
+                        ? 'border-blue-400 ring-2 ring-blue-500/40'
+                        : 'border-slate-200/90 hover:border-slate-300'
+                    }`}
+                  >
+                    <img
+                      src="/avatars/observer.jpg"
+                      alt="Observer Robot"
+                      className="w-full h-full object-cover"
+                    />
 
-                          {/* Transcript */}
-                          {liveTranscript && (
-                            <div className="absolute bottom-16 left-1/2 -translate-x-1/2 max-w-[80%] px-3.5 py-1.5 rounded-xl bg-black/85 backdrop-blur-md border border-emerald-400/50 text-[11px] text-emerald-200 text-center shadow-xl leading-snug z-20">
-                              "{liveTranscript}"
-                            </div>
-                          )}
-                        </div>
-                      )}
+                    <div className="absolute bottom-2.5 left-2.5 flex items-center gap-2 px-2.5 py-1 rounded-lg bg-black/70 backdrop-blur-md border border-white/10 shadow-md z-20">
+                      <div className="w-4 h-4 rounded-md bg-red-500/20 flex items-center justify-center text-red-400">
+                        <MicOff className="w-2.5 h-2.5" />
+                      </div>
+                      <span className="text-xs font-bold text-white leading-none">
+                        Observer
+                      </span>
+                    </div>
 
-                      {activeSpeaker === 'interviewer' && (
-                        <div className={`w-full h-full relative ${getSpeakingBorder(isInterviewerSpeaking, true)}`}>
-                          {isInterviewerSpeaking && (
-                            <div className="absolute inset-0 rounded-2xl border-2 border-emerald-400 animate-ping opacity-30 pointer-events-none z-10" />
-                          )}
-                          <img src="/avatars/interviewer.jpg" alt="Technical Interviewer" className="w-full h-full object-cover" />
-                          <div className="absolute bottom-3 left-3 flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-black/70 backdrop-blur-md border border-white/10 shadow-md z-20">
-                            <div className="w-5 h-5 rounded-md bg-neutral-800 flex items-center justify-center text-white">
-                              <Mic className="w-3 h-3" />
-                            </div>
-                            <span className="text-xs font-bold text-white">Technical Interviewer</span>
-                          </div>
-                          {isInterviewerSpeaking && (
-                            <div className="absolute top-3 right-3 z-20">
-                              {renderSpeakingEqualizer()}
-                            </div>
-                          )}
-                          <div className="absolute bottom-3 left-1/2 -translate-x-1/2 max-w-[80%] px-3.5 py-1.5 rounded-xl bg-black/80 backdrop-blur-md border border-white/15 text-[11px] text-neutral-100 text-center shadow-xl leading-snug z-20">
-                            {interviewerSubtitle}
-                          </div>
-                        </div>
-                      )}
-
-                      {activeSpeaker === 'moderator' && (
-                        <div className={`w-full h-full relative ${getSpeakingBorder(isModeratorSpeaking, true)}`}>
-                          {isModeratorSpeaking && (
-                            <div className="absolute inset-0 rounded-2xl border-2 border-emerald-400 animate-ping opacity-30 pointer-events-none z-10" />
-                          )}
-                          <img src="/avatars/moderator.jpg" alt="Moderator" className="w-full h-full object-cover" />
-                          <div className="absolute bottom-3 left-3 flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-black/70 backdrop-blur-md border border-white/10 shadow-md z-20">
-                            <div className="w-5 h-5 rounded-md bg-emerald-500/20 flex items-center justify-center text-emerald-400">
-                              <Mic className="w-3 h-3" />
-                            </div>
-                            <span className="text-xs font-bold text-white">Moderator</span>
-                          </div>
-                          {isModeratorSpeaking && (
-                            <div className="absolute top-3 right-3 z-20">
-                              {renderSpeakingEqualizer()}
-                            </div>
-                          )}
-                          <div className="absolute bottom-3 left-1/2 -translate-x-1/2 max-w-[80%] px-3.5 py-1.5 rounded-xl bg-black/80 backdrop-blur-md border border-white/15 text-[11px] text-neutral-100 text-center shadow-xl leading-snug z-20">
-                            {moderatorSubtitle}
-                          </div>
-                        </div>
-                      )}
-
-                      {activeSpeaker === 'observer' && (
-                        <div className="w-full h-full relative">
-                          <img src="/avatars/observer.jpg" alt="Observer" className="w-full h-full object-cover" />
-                          <div className="absolute bottom-3 left-3 flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-black/70 backdrop-blur-md border border-white/10 shadow-md">
-                            <div className="w-5 h-5 rounded-md bg-red-500/20 flex items-center justify-center text-red-400">
-                              <MicOff className="w-3 h-3" />
-                            </div>
-                            <span className="text-xs font-bold text-white">Observer</span>
-                          </div>
-                        </div>
-                      )}
-
+                    <div className="absolute bottom-2.5 right-2.5 flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-black/70 backdrop-blur-md border border-white/10 shadow-md text-[11px] font-medium text-neutral-200 z-20">
+                      <div className="flex items-center gap-0.5 h-3">
+                        <span className="w-0.5 h-1.5 bg-blue-400 rounded-full animate-pulse" />
+                        <span className="w-0.5 h-3 bg-blue-400 rounded-full animate-pulse delay-75" />
+                        <span className="w-0.5 h-2 bg-blue-300 rounded-full animate-pulse delay-150" />
+                      </div>
+                      <span>
+                        {interviewStatus === 'processing' ? 'Analyzing...' : 'Observing...'}
+                      </span>
                     </div>
                   </div>
-                )}
+                </div>
 
-                {/* ── BOTTOM FLOATING MEETING CONTROLS DOCK (BELOW CAMERAS) ── */}
-                <div className="pt-3 pb-1 flex justify-center shrink-0">
+                {/* ── LIVE CONFIDENCE METER & VISION ANALYSIS BELOW STAGE ── */}
+                <ConfidenceAnalysisBar
+                  faceMetrics={vision.faceMetrics}
+                  systemStatus={vision.systemStatus}
+                  latencyMs={vision.inferenceLatencyMs}
+                  cameraEnabled={isLiveCameraActive}
+                />
+
+                {/* ── BOTTOM FLOATING MEETING CONTROLS DOCK ── */}
+                <div className="flex justify-center shrink-0">
                   <div className="flex items-center gap-5 px-6 py-2.5 rounded-2xl bg-white border border-slate-200/90 shadow-md">
                     {/* Time Remaining Countdown Pill */}
                     <div className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-slate-100 border border-slate-200 text-slate-800 font-mono text-xs font-bold">
@@ -1281,36 +1229,6 @@ export function LivePracticeView({
                       <span className="text-slate-500 text-[11px] font-sans font-normal ml-0.5">
                         Remaining
                       </span>
-                    </div>
-
-                    {/* View Switcher: Grid vs Speaker */}
-                    <div className="flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200">
-                      <button
-                        type="button"
-                        onClick={() => setConferenceViewMode('grid')}
-                        className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
-                          conferenceViewMode === 'grid'
-                            ? 'bg-white text-slate-900 shadow-xs'
-                            : 'text-slate-500 hover:text-slate-700'
-                        }`}
-                        title="2x2 Grid View"
-                      >
-                        <LayoutGrid className="w-3.5 h-3.5 text-blue-600" />
-                        <span>Grid</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setConferenceViewMode('speaker')}
-                        className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
-                          conferenceViewMode === 'speaker'
-                            ? 'bg-white text-slate-900 shadow-xs'
-                            : 'text-slate-500 hover:text-slate-700'
-                        }`}
-                        title="Active Speaker Spotlight View"
-                      >
-                        <User className="w-3.5 h-3.5 text-blue-600" />
-                        <span>Speaker</span>
-                      </button>
                     </div>
 
                     {/* Mute / Unmute Button */}
@@ -1501,68 +1419,53 @@ export function LivePracticeView({
                     </div>
                   </div>
 
-                  {/* Return to Camera Conference View Button */}
-                  <button
-                    type="button"
-                    onClick={() => setLayoutMode('video')}
-                    className="w-full flex items-center justify-center gap-2 py-2 px-3 rounded-xl bg-[#161B24] hover:bg-slate-800 text-white text-xs font-semibold border border-slate-700 transition-all shadow-xs cursor-pointer shrink-0"
-                    title="Switch back to 2x2 Conference View"
-                  >
-                    <Maximize2 className="w-3.5 h-3.5 text-blue-400" />
-                    <span>Return to Conference</span>
-                  </button>
-                </div>
-
-                {/* Center VS Code Editor & Console Workspace (Black, Blue, White Theme) */}
-                <div className="flex-1 flex flex-col min-w-0 bg-[#0B0F19] border-r border-slate-800 overflow-hidden">
-                  {/* Editor Top Bar matching Template: main.py x + | Python 3 ▾ Settings Expand */}
-                  <div className="h-10 bg-[#0E131F] border-b border-slate-800 px-3 flex items-center justify-between shrink-0">
-                    <div className="flex items-center gap-1.5">
-                      <div className="px-3 py-1 rounded-md bg-[#161F30] border border-blue-500/40 text-xs font-semibold text-white flex items-center gap-2 shadow-xs">
-                        <Code2 className="w-3.5 h-3.5 text-blue-400" />
-                        <span>main.py</span>
-                        <span className="text-slate-400 hover:text-white cursor-pointer ml-1">×</span>
-                      </div>
-                      <button
-                        type="button"
-                        className="w-6 h-6 rounded flex items-center justify-center text-slate-400 hover:text-white hover:bg-slate-800 transition-colors"
-                        title="New file"
-                      >
-                        +
-                      </button>
-                    </div>
-
-                    <div className="flex items-center gap-3">
-                      {/* Language Selector */}
-                      <select
-                        value={selectedLanguage}
-                        onChange={(e) => setSelectedLanguage(e.target.value)}
-                        className="bg-[#161B24] text-slate-200 text-xs px-2.5 py-1 rounded-lg border border-slate-700 focus:outline-none focus:border-blue-500 cursor-pointer"
-                      >
-                        <option value="python">Python 3</option>
-                        <option value="javascript">JavaScript</option>
-                        <option value="typescript">TypeScript</option>
-                        <option value="java">Java</option>
-                        <option value="cpp">C++</option>
-                      </select>
-
-                      <button
-                        type="button"
-                        className="p-1 rounded text-slate-400 hover:text-slate-200 hover:bg-slate-800 transition-colors"
-                        title="Editor Settings"
-                      >
-                        <Settings className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setLayoutMode('video')}
-                        className="p-1 rounded text-slate-400 hover:text-slate-200 hover:bg-slate-800 transition-colors"
-                        title="Expand View"
-                      >
-                        <Maximize2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
+                    {/* Return to Automatic Speaker View Button */}
+                    <button
+                      type="button"
+                      onClick={() => setLayoutMode('video')}
+                      className="w-full flex items-center justify-center gap-2 py-2 px-3 rounded-xl bg-[#161B24] hover:bg-slate-800 text-white text-xs font-semibold border border-slate-700 transition-all shadow-xs cursor-pointer shrink-0"
+                      title="Return to interview stage"
+                    >
+                      <Maximize2 className="w-3.5 h-3.5 text-blue-400" />
+                      <span>Return to Interview</span>
+                    </button>
                   </div>
+
+                  {/* Center VS Code Editor & Console Workspace (Black, Blue, White Theme) */}
+                  <div className="flex-1 flex flex-col min-w-0 bg-[#0B0F19] border-r border-slate-800 overflow-hidden">
+                    {/* Editor Top Bar */}
+                    <div className="h-10 bg-[#0E131F] border-b border-slate-800 px-3 flex items-center justify-between shrink-0">
+                      <div className="flex items-center gap-1.5">
+                        <div className="px-3 py-1 rounded-md bg-[#161F30] border border-blue-500/40 text-xs font-semibold text-white flex items-center gap-2 shadow-xs">
+                          <Code2 className="w-3.5 h-3.5 text-blue-400" />
+                          <span>{editorFilename}</span>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-3">
+                        {/* Language Selector */}
+                        <select
+                          value={selectedLanguage}
+                          onChange={(e) => setSelectedLanguage(e.target.value)}
+                          className="bg-[#161B24] text-slate-200 text-xs px-2.5 py-1 rounded-lg border border-slate-700 focus:outline-none focus:border-blue-500 cursor-pointer"
+                        >
+                          <option value="python">Python 3</option>
+                          <option value="javascript">JavaScript</option>
+                          <option value="typescript">TypeScript</option>
+                          <option value="java">Java</option>
+                          <option value="cpp">C++</option>
+                        </select>
+
+                        <button
+                          type="button"
+                          onClick={() => setLayoutMode('video')}
+                          className="p-1 rounded text-slate-400 hover:text-slate-200 hover:bg-slate-800 transition-colors"
+                          title="Expand Interview View"
+                        >
+                          <Maximize2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
 
                   {/* Code Editor Body with Line Numbers */}
                   <div className="flex-1 flex bg-[#0B0F19] overflow-hidden relative">
@@ -1653,9 +1556,51 @@ export function LivePracticeView({
                       )}
 
                       {/* Console Output Body */}
-                      <div className="flex-1 p-3.5 font-mono text-[11px] text-emerald-400 overflow-y-auto whitespace-pre-wrap bg-[#070A10] leading-relaxed">
-                        {codeOutput || '> Click "Run Code" to execute your code'}
-                      </div>
+                      {consoleTab === 'console' && (
+                        <div className="flex-1 p-3.5 font-mono text-[11px] text-emerald-400 overflow-y-auto whitespace-pre-wrap bg-[#070A10] leading-relaxed">
+                          {codeOutput || '> Click "Run Code" to execute your code'}
+                        </div>
+                      )}
+
+                      {/* Test Cases Tab Body */}
+                      {consoleTab === 'testcases' && (
+                        <div className="flex-1 overflow-y-auto bg-[#070A10] p-3">
+                          {lastEvaluation?.results && lastEvaluation.results.length > 0 ? (
+                            <table className="w-full text-[11px] font-mono border-collapse">
+                              <thead>
+                                <tr className="text-slate-400 border-b border-slate-700">
+                                  <th className="text-left py-1.5 px-2">#</th>
+                                  <th className="text-left py-1.5 px-2">Input</th>
+                                  <th className="text-left py-1.5 px-2">Expected</th>
+                                  <th className="text-left py-1.5 px-2">Actual</th>
+                                  <th className="text-left py-1.5 px-2">Status</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {lastEvaluation.results.map((r, i) => (
+                                  <tr key={i} className="border-b border-slate-800/60">
+                                    <td className="py-1.5 px-2 text-slate-500">{i + 1}</td>
+                                    <td className="py-1.5 px-2 text-slate-300 max-w-[120px] truncate">{r.input || '—'}</td>
+                                    <td className="py-1.5 px-2 text-slate-300 max-w-[120px] truncate">{r.expected_output || '—'}</td>
+                                    <td className="py-1.5 px-2 text-slate-300 max-w-[120px] truncate">{r.stdout || r.stderr || '—'}</td>
+                                    <td className="py-1.5 px-2">
+                                      {r.passed ? (
+                                        <span className="text-emerald-400 font-bold">✔ Pass</span>
+                                      ) : (
+                                        <span className="text-red-400 font-bold">✘ Fail</span>
+                                      )}
+                                    </td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          ) : (
+                            <p className="text-slate-500 text-[11px] font-mono pt-2">
+                              {lastEvaluation ? 'No test case results available.' : '> Write your solution and click "Submit" to see test case results'}
+                            </p>
+                          )}
+                        </div>
+                      )}
                     </div>
 
                     {/* User's Camera beside Console (Kept exactly here as instructed) */}
@@ -1683,14 +1628,29 @@ export function LivePracticeView({
                         {isUserSpeaking && (
                           <div className="absolute inset-0 border-2 border-emerald-400 animate-ping opacity-30 pointer-events-none z-10" />
                         )}
-                        {cameraAvailable && !isVideoStopped && mediaStream ? (
-                          <video
-                            ref={videoConsoleRef}
-                            autoPlay
-                            playsInline
-                            muted
-                            className="w-full h-full object-cover -scale-x-100"
-                          />
+                        {isLiveCameraActive ? (
+                          <>
+                            <video
+                              ref={(el) => {
+                                videoConsoleRef.current = el;
+                                if (el && mediaStream && el.srcObject !== mediaStream) {
+                                  el.srcObject = mediaStream;
+                                }
+                                if (layoutMode === 'code') activeVideoRef.current = el;
+                              }}
+                              autoPlay
+                              playsInline
+                              muted
+                              className="w-full h-full object-cover -scale-x-100"
+                            />
+                            <FaceTrackingOverlay
+                              faceResult={vision.faceResult}
+                              poseResult={vision.poseResult}
+                              videoEl={videoConsoleRef.current}
+                              mirrored={true}
+                              compact={true}
+                            />
+                          </>
                         ) : (
                           <div className="flex flex-col items-center justify-center p-3 text-center">
                             <div className="w-10 h-10 rounded-full bg-slate-800 flex items-center justify-center text-slate-400 mb-1">
@@ -1712,96 +1672,65 @@ export function LivePracticeView({
                       </div>
                     </div>
                   </div>
+
+                  {/* Live Confidence & Vision Telemetry Bar inside Code Workspace */}
+                  <div className="px-2 pb-2 bg-[#0B0F19] shrink-0">
+                    <ConfidenceAnalysisBar
+                      faceMetrics={vision.faceMetrics}
+                      systemStatus={vision.systemStatus}
+                      latencyMs={vision.inferenceLatencyMs}
+                      cameraEnabled={isLiveCameraActive}
+                      compact={true}
+                    />
+                  </div>
                 </div>
               </div>
             )}
           </div>
 
-          {/* RIGHT PANEL: PROBLEM DESCRIPTION & TABS (Template styled in current UI colors) */}
+          {/* RIGHT PANEL: PROBLEM DESCRIPTION & LIVE QUESTION (Submissions/Hints/Notes removed) */}
           <div className="w-[390px] lg:w-[420px] bg-white border-l border-slate-200/90 flex flex-col shrink-0 overflow-hidden shadow-xs">
-            {/* Tab Navigation: Problem | Submissions | Hints | Notes */}
-            <div className="flex items-center border-b border-slate-200 px-5 shrink-0 bg-white">
-              <button
-                type="button"
-                onClick={() => setActiveTab('problem')}
-                className={`py-3 px-3 text-xs font-bold transition-all relative ${
-                  activeTab === 'problem'
-                    ? 'text-blue-600 border-b-2 border-blue-600'
-                    : 'text-slate-500 hover:text-slate-800'
-                }`}
-              >
-                Problem
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveTab('submissions')}
-                className={`py-3 px-3 text-xs font-bold transition-all relative ${
-                  activeTab === 'submissions'
-                    ? 'text-blue-600 border-b-2 border-blue-600'
-                    : 'text-slate-500 hover:text-slate-800'
-                }`}
-              >
-                Submissions
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveTab('hints')}
-                className={`py-3 px-3 text-xs font-bold transition-all relative ${
-                  activeTab === 'hints'
-                    ? 'text-blue-600 border-b-2 border-blue-600'
-                    : 'text-slate-500 hover:text-slate-800'
-                }`}
-              >
-                Hints
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveTab('notes')}
-                className={`py-3 px-3 text-xs font-bold transition-all relative ${
-                  activeTab === 'notes'
-                    ? 'text-blue-600 border-b-2 border-blue-600'
-                    : 'text-slate-500 hover:text-slate-800'
-                }`}
-              >
-                Notes
-              </button>
+            {/* Single Clean Header: Problem */}
+            <div className="flex items-center justify-between border-b border-slate-200 px-5 shrink-0 bg-white">
+              <div className="py-3 px-1 text-xs font-bold text-blue-600 border-b-2 border-blue-600">
+                Problem & Live Interview
+              </div>
+              <span className="text-[11px] font-semibold text-slate-400">
+                Round {interviewRound || 1} / 5
+              </span>
             </div>
 
-            {/* Tab Contents: Scrollable */}
+            {/* Panel Contents: Scrollable */}
             <div className="flex-1 overflow-y-auto p-5 text-xs text-slate-700 space-y-4 font-sans leading-relaxed">
-              {activeTab === 'problem' && (
-                <>
-                  {/* Track Title & Metadata */}
-                  <div className="space-y-2.5">
-                    <h3 className="text-xl font-black text-slate-900 tracking-tight">
-                      {track.title}
-                    </h3>
+              {/* Track Title & Metadata (no static difficulty label) */}
+              <div className="space-y-2.5">
+                <h3 className="text-xl font-black text-slate-900 tracking-tight">
+                  {track.title}
+                </h3>
 
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className={`px-2.5 py-0.5 rounded-full text-xs font-bold border ${
-                        difficultyDisplay === 'Easy'
-                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                          : difficultyDisplay === 'Hard'
-                          ? 'bg-red-50 text-red-700 border-red-200'
-                          : 'bg-amber-50 text-amber-700 border-amber-200'
-                      }`}>
-                        {difficultyDisplay}
-                      </span>
-                      <span className="px-2.5 py-0.5 rounded-full text-xs font-medium bg-slate-100 text-slate-700 border border-slate-200">
-                        {track.category}
-                      </span>
-                      {track.topics.slice(0, 2).map((topic) => (
-                        <span key={topic} className="px-2.5 py-0.5 rounded-full text-xs font-medium bg-blue-50 text-blue-700 border border-blue-200">
-                          {topic}
-                        </span>
-                      ))}
-                    </div>
-                  </div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="px-2.5 py-0.5 rounded-full text-xs font-medium bg-slate-100 text-slate-700 border border-slate-200">
+                    {track.category}
+                  </span>
+                  {track.topics.slice(0, 2).map((topic) => (
+                    <span key={topic} className="px-2.5 py-0.5 rounded-full text-xs font-medium bg-blue-50 text-blue-700 border border-blue-200">
+                      {topic}
+                    </span>
+                  ))}
+                </div>
+              </div>
 
                   {/* Track Description */}
                   <div className="text-xs text-slate-700 leading-relaxed">
                     <p>{track.description}</p>
                   </div>
+
+                  {/* Live Interview / Audio Error Banner */}
+                  {interviewError && (
+                    <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-[11px] font-medium leading-snug">
+                      {interviewError}
+                    </div>
+                  )}
 
                   {/* Live AI Audio Prompt */}
                   {liveQuestion ? (
@@ -1817,7 +1746,7 @@ export function LivePracticeView({
                           )}
                         </div>
                       </div>
-                      <p className="text-xs text-slate-800 leading-relaxed font-medium">
+                      <p className="text-xs text-slate-800 leading-relaxed font-medium whitespace-pre-wrap">
                         {liveQuestion}
                       </p>
                       {aiAudioUrl && interviewStatus !== 'completed' && (
@@ -1837,6 +1766,22 @@ export function LivePracticeView({
                             {interviewStatus === 'speaking' || isAiSpeaking ? 'Mic off · interviewer speaking' : interviewStatus === 'listening' && !isMuted ? 'Mic on · listening' : interviewStatus === 'processing' ? 'Submitting answer…' : isMuted ? 'Mic off' : 'Waiting for speech'}
                           </span>
                         </div>
+                        {liveSpeechStats.totalWords > 0 && (
+                          <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+                            <span className="px-2 py-0.5 rounded-full bg-white border border-blue-200 text-slate-700 font-semibold">
+                              {liveSpeechStats.averageWpm} WPM
+                            </span>
+                            <span className={`px-2 py-0.5 rounded-full border font-semibold ${liveSpeechStats.fillerCount > 2 ? 'bg-amber-50 border-amber-200 text-amber-700' : 'bg-white border-blue-200 text-slate-700'}`}>
+                              {liveSpeechStats.fillerCount} {liveSpeechStats.fillerCount === 1 ? 'filler' : 'fillers'}
+                            </span>
+                            <span className="px-2 py-0.5 rounded-full bg-white border border-blue-200 text-slate-700 font-semibold">
+                              {liveSpeechStats.pauseCount} {liveSpeechStats.pauseCount === 1 ? 'pause' : 'pauses'}
+                            </span>
+                            <span className="px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 font-semibold">
+                              Fluency {liveSpeechStats.fluencyScore}%
+                            </span>
+                          </div>
+                        )}
                         <div className="max-h-36 min-h-16 overflow-y-auto whitespace-pre-wrap break-words rounded-lg border border-blue-100 bg-white/90 p-2.5 text-[11px] leading-relaxed text-slate-700" aria-live="polite">
                           {liveTranscript || (interviewStatus === 'listening' && !isMuted ? 'Listening… your recognized answer will appear here.' : 'Your answer will appear here while you speak.')}
                         </div>
@@ -1845,6 +1790,27 @@ export function LivePracticeView({
                   ) : (
                     <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-500 text-center">
                       {interviewStatus === 'starting' ? 'Connecting to AI interviewer...' : 'Waiting for next question...'}
+                    </div>
+                  )}
+
+                  {/* Round 5 Sample Input / Output Examples (when writing code from scratch) */}
+                  {activeCodingProblem && activeCodingProblem.test_cases.length > 0 && (
+                    <div className="space-y-2">
+                      <span className="text-xs font-bold text-slate-900 block">Sample Input / Output</span>
+                      <div className="space-y-2">
+                        {activeCodingProblem.test_cases.slice(0, 2).map((tc, idx) => (
+                          <div key={idx} className="p-3 rounded-xl bg-slate-50 border border-slate-200 font-mono text-[11px] space-y-1">
+                            <div>
+                              <span className="text-slate-400 font-semibold">Input #{idx + 1}: </span>
+                              <span className="text-slate-800 whitespace-pre-wrap">{tc.input || '(empty)'}</span>
+                            </div>
+                            <div>
+                              <span className="text-slate-400 font-semibold">Expected Output: </span>
+                              <span className="text-emerald-700 font-semibold whitespace-pre-wrap">{tc.expected_output}</span>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
                     </div>
                   )}
 
@@ -1871,84 +1837,6 @@ export function LivePracticeView({
                       ))}
                     </ul>
                   </div>
-                </>
-              )}
-
-              {activeTab === 'submissions' && (
-                <div className="space-y-3">
-                  <div className="flex items-center justify-between pb-1 border-b border-slate-200">
-                    <span className="text-xs font-bold text-slate-900">Submission History</span>
-                    <span className="text-[11px] text-slate-500">{submissions.length} Total</span>
-                  </div>
-
-                  {submissions.length > 0 ? (
-                    submissions.map((sub) => (
-                      <div
-                        key={sub.id}
-                        className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 shadow-2xs"
-                      >
-                        <div className="flex items-center justify-between">
-                          <div className="flex items-center gap-2.5">
-                            <CheckCircle2 className={`w-4 h-4 shrink-0 ${
-                              sub.status === 'Accepted' ? 'text-emerald-600'
-                              : sub.status === 'Rejected' ? 'text-red-500'
-                              : 'text-amber-500'
-                            }`} />
-                            <div>
-                              <span className={`text-xs font-bold block leading-tight ${
-                                sub.status === 'Accepted' ? 'text-emerald-700'
-                                : sub.status === 'Rejected' ? 'text-red-700'
-                                : 'text-amber-700'
-                              }`}>
-                                {sub.status}
-                              </span>
-                              <span className="text-[10px] text-slate-500">{sub.timestamp}</span>
-                            </div>
-                          </div>
-                          <div className="text-right">
-                            {sub.score !== undefined && (
-                              <span className="text-xs font-bold text-blue-700 block leading-tight">{sub.score}/100</span>
-                            )}
-                            <span className="text-[10px] text-slate-500 font-mono">{sub.runtime} • {sub.memory}</span>
-                          </div>
-                        </div>
-                      </div>
-                    ))
-                  ) : (
-                    <p className="text-xs text-slate-500 text-center py-6">
-                      No submissions yet. Write your code and click "Submit" for AI evaluation.
-                    </p>
-                  )}
-                </div>
-              )}
-
-              {activeTab === 'hints' && (
-                <div className="space-y-3">
-                  <p className="text-[11px] text-slate-500 pb-1 border-b border-slate-200">
-                    Sample questions from this track to guide your thinking:
-                  </p>
-                  {track.questions.map((q, idx) => (
-                    <div key={idx} className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-1">
-                      <span className="text-xs font-bold text-slate-900">Hint {idx + 1}</span>
-                      <p className="text-[11px] text-slate-600 leading-snug">{q}</p>
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              {activeTab === 'notes' && (
-                <div className="h-full flex flex-col gap-2">
-                  <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider block">
-                    Your Scratch Pad
-                  </span>
-                  <textarea
-                    value={userNotes}
-                    onChange={(e) => setUserNotes(e.target.value)}
-                    placeholder="Write your thoughts, formulas, or approach notes here..."
-                    className="flex-1 w-full min-h-[280px] bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs text-slate-800 font-mono leading-relaxed focus:outline-none focus:border-blue-400 resize-none"
-                  />
-                </div>
-              )}
             </div>
           </div>
         </div>

@@ -1,5 +1,28 @@
-import { useState } from 'react';
-import { X, Sliders, Mic, Video, Volume2, Sparkles, Check, RotateCcw } from 'lucide-react';
+import { useState, useEffect } from 'react';
+import { X, Sliders, RotateCcw } from 'lucide-react';
+
+export interface InterTrainPreferences {
+  interviewerStyle: 'rigorous' | 'balanced' | 'supportive';
+  enableVoiceSynth: boolean;
+  autoStartTimer: boolean;
+}
+
+const PREFS_KEY = 'intertrain_preferences';
+
+export function loadPreferences(): InterTrainPreferences {
+  try {
+    const raw = localStorage.getItem(PREFS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      return {
+        interviewerStyle: parsed.interviewerStyle || 'rigorous',
+        enableVoiceSynth: parsed.enableVoiceSynth !== false,
+        autoStartTimer: parsed.autoStartTimer !== false,
+      };
+    }
+  } catch {}
+  return { interviewerStyle: 'rigorous', enableVoiceSynth: true, autoStartTimer: true };
+}
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -8,10 +31,20 @@ interface SettingsModalProps {
 }
 
 export function SettingsModal({ isOpen, onClose, onResetData }: SettingsModalProps) {
-  const [interviewerStyle, setInterviewerStyle] = useState<'rigorous' | 'balanced' | 'supportive'>('rigorous');
-  const [enableVoiceSynth, setEnableVoiceSynth] = useState(true);
-  const [autoStartTimer, setAutoStartTimer] = useState(true);
+  const initial = loadPreferences();
+  const [interviewerStyle, setInterviewerStyle] = useState<'rigorous' | 'balanced' | 'supportive'>(initial.interviewerStyle);
+  const [enableVoiceSynth, setEnableVoiceSynth] = useState(initial.enableVoiceSynth);
+  const [autoStartTimer, setAutoStartTimer] = useState(initial.autoStartTimer);
   const [didReset, setDidReset] = useState(false);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        PREFS_KEY,
+        JSON.stringify({ interviewerStyle, enableVoiceSynth, autoStartTimer })
+      );
+    } catch {}
+  }, [interviewerStyle, enableVoiceSynth, autoStartTimer]);
 
   if (!isOpen) return null;
 

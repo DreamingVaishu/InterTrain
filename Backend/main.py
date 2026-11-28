@@ -1,4 +1,5 @@
 import asyncio
+import inspect
 import json
 import os
 import re
@@ -49,7 +50,7 @@ app.add_middleware(
 class StartInterviewRequest(BaseModel):
     section_id: str = Field(min_length=1)
     subject: str = Field(min_length=1, max_length=200)
-    difficulty: str = "Intermediate"
+    difficulty: str = "Adaptive"
 
 
 class AnswerRequest(BaseModel):
@@ -59,6 +60,8 @@ class AnswerRequest(BaseModel):
 
 class CompleteInterviewRequest(BaseModel):
     section_id: str = Field(min_length=1)
+    vision_analytics: dict[str, Any] | None = None
+    speech_analytics: dict[str, Any] | None = None
 
 
 class SummaryRequest(BaseModel):
@@ -159,23 +162,26 @@ async def generate_normal_question(section: dict[str, Any]) -> str:
 You are a professional technical interviewer.
 
 Subject: {section['subject']}
-Candidate level: {section['difficulty']}
+Round: 1 of 5 (Foundational Warm-Up)
 
 Start the interview with one short introduction question. Ask the candidate to
-introduce themselves and explain their experience, projects, or background related
+introduce themselves and explain their experience, projects, or foundational background related
 to the selected subject.
 
 Return only the question.
 """
     else:
+        round_depth_guidance = {
+            2: "Round 2 of 5 (Core Concepts & Practical Application): Step up from the intro into core technical principles and how the candidate applied them in practice.",
+            3: "Round 3 of 5 (Deeper Internals & Edge Cases): Increase difficulty noticeably — probe underlying mechanisms, debugging, failure modes, or edge-case behavior.",
+            4: "Round 4 of 5 (System Architecture & Optimization Trade-Offs): Ask a high-depth, challenging question about scalability, performance bottlenecks, or design trade-offs.",
+        }.get(round_number, f"Round {round_number} of 5: Increase difficulty based on the candidate's previous answers.")
+
         prompt = f"""
-You are a professional technical interviewer.
+You are a professional technical interviewer conducting an adaptive interview where each question gets progressively harder as the candidate answers.
 
 Subject: {section['subject']}
-Candidate level: {section['difficulty']}
-Current round: {round_number} of 5
-
-Generate the next spoken interview question.
+Progression Stage: {round_depth_guidance}
 
 Previous question:
 {latest['question'] if latest else ''}
@@ -191,7 +197,7 @@ Rules:
 - Build directly from the previous answer.
 - Keep it related to the selected subject.
 - Do not repeat an earlier question.
-- Increase or decrease difficulty naturally based on the answer.
+- Progressively increase depth and difficulty relative to earlier rounds, adapting naturally to the strength of the previous answer.
 - Do not create a coding question until round 5.
 - Return only the question.
 """
@@ -220,26 +226,28 @@ async def generate_coding_problem(section: dict[str, Any]) -> dict[str, Any]:
     available_concepts = [concept for concept in easy_concepts if concept.lower() not in previous_coding_question.lower()]
     selected_concept = random.choice(available_concepts or easy_concepts)
     prompt = f"""
-You are creating the final practical coding question for a technical interview.
+You are creating the final practical coding question (Round 5 of 5) for a progressive technical interview.
 
 Subject: {section['subject']}
-Candidate level: {section['difficulty']}
 
 Interview history:
 {interview_history(section)}
 
-Create ONE EASY, beginner-friendly coding problem suitable for a short interview.
-It must be solvable in about 5-8 minutes, use basic loops, conditions, strings,
-lists, or simple dictionaries, and require no advanced algorithms or data structures.
-Avoid dynamic programming, graphs, recursion-heavy tasks, and two-sum. The required
-problem concept for this interview is: {selected_concept}. Keep the task distinct from
-previous interviews when possible.
+Create ONE practical coding problem calibrated naturally to the candidate's interview progression and solvable in about 5-8 minutes.
+Avoid two-sum and overly obscure math puzzles. Incorporate this core task or a stronger variation if the candidate answered rounds 1-4 well: {selected_concept}.
+Keep the task distinct from previous interviews when possible.
+
+Because the candidate will write the solution from scratch in an empty editor (no starter code will be pre-filled), your "question" text MUST clearly state:
+1. The exact problem goal
+2. The exact standard input (stdin) format
+3. The exact standard output (stdout) format
+4. One concrete sample input and expected output
 
 Return ONLY valid JSON in this exact shape:
 {{
-  "question": "problem statement",
+  "question": "clear problem statement including stdin/stdout format and sample example",
   "language": "python",
-  "starter_code": "starter code",
+  "starter_code": "",
   "test_cases": [
     {{"input": "...", "expected_output": "..."}},
     {{"input": "...", "expected_output": "..."}},
@@ -247,11 +255,7 @@ Return ONLY valid JSON in this exact shape:
   ]
 }}
 
-Use Python unless another language is clearly more appropriate. The starter_code must be a simple, runnable starting point with a clearly marked TODO
-for the candidate to complete (not a deliberately tricky or advanced buggy implementation).
-The candidate should complete/fix it and then explain the approach. It must read from standard input and print the answer so Wandbox
-can execute it. Test cases must be deterministic and expected output must exactly match stdout
-after normal whitespace trimming.
+Always return an empty string "" for "starter_code". Test cases must be deterministic and expected output must exactly match stdout after normal whitespace trimming.
 """
 
     raw = clean_json(await ask_ai(prompt, temperature=0.85))
@@ -260,9 +264,10 @@ after normal whitespace trimming.
     except json.JSONDecodeError:
         raise HTTPException(status_code=502, detail="AI returned an invalid coding problem")
 
-    required = ["question", "language", "starter_code", "test_cases"]
+    required = ["question", "language", "test_cases"]
     if not all(key in problem for key in required) or not problem["test_cases"]:
         raise HTTPException(status_code=502, detail="AI returned an incomplete coding problem")
+    problem["starter_code"] = ""
     return problem
 
 
@@ -616,17 +621,28 @@ async def submit_code(request: CodeSubmitRequest):
 @app.post("/api/live-interview/complete")
 async def complete_interview(request: CompleteInterviewRequest):
     section = load_section(request.section_id)
+    if request.vision_analytics is not None:
+        section["vision_analytics"] = request.vision_analytics
+    if request.speech_analytics is not None:
+        section["speech_analytics"] = request.speech_analytics
+
     history = interview_history(section)
     if section.get("code_explanation"):
         history += "\n\nCandidate explanation of submitted code:\n" + section["code_explanation"]
     if not history:
         history = "The candidate skipped all questions and did not provide an answer."
 
+    observable_context = ""
+    if section.get("speech_analytics"):
+        observable_context += f"\nObservable speech metrics: {json.dumps(section['speech_analytics'])}"
+    if section.get("vision_analytics"):
+        observable_context += f"\nObservable visual engagement metrics: {json.dumps(section['vision_analytics'])}"
+
     prompt = f"""
 You are the final evaluator for a technical interview.
 
 Subject: {section['subject']}
-Candidate level: {section['difficulty']}
+Format: Progressive Adaptive Interview (Rounds 1-5)
 
 Evaluate the WHOLE interview below.
 
@@ -637,6 +653,7 @@ Coding problem:
 
 Code review:
 {json.dumps(section.get('code_review'), indent=2)}
+{observable_context}
 
 Return ONLY valid JSON:
 {{
@@ -650,7 +667,7 @@ Return ONLY valid JSON:
 }}
 
 Scores must be integers from 0 to 100. Base the result on the candidate's real
-spoken answers and the actual code review. Do not invent evidence.
+spoken answers, observable delivery indicators (if supplied), and the actual code review. Do not invent evidence or treat visual/speech metrics as psychological diagnoses.
 """
 
     raw = clean_json(await ask_ai(prompt, temperature=0.85))
@@ -670,6 +687,8 @@ spoken answers and the actual code review. Do not invent evidence.
         "code_submission": section.get("code_submission"),
         "code_execution": section.get("code_execution"),
         "code_review": section.get("code_review"),
+        "vision_analytics": section.get("vision_analytics"),
+        "speech_analytics": section.get("speech_analytics"),
     }
 
 
@@ -724,6 +743,7 @@ async def list_sections():
                     "status": data.get("status", "in_progress"),
                     "current_round": data.get("current_round", 1),
                     "started_at": data.get("started_at"),
+                    "overall_score": (data.get("final_result") or {}).get("overall_score"),
                 })
             except Exception:
                 continue
@@ -774,6 +794,7 @@ async def speech_to_text(websocket: WebSocket, section_id: str):
         "&language=en-US"
         "&smart_format=true"
         "&punctuate=true"
+        "&filler_words=true"
         "&interim_results=true"
         "&vad_events=true"
         "&endpointing=1500"
@@ -782,11 +803,16 @@ async def speech_to_text(websocket: WebSocket, section_id: str):
     )
 
     try:
+        connect_params = inspect.signature(websockets.connect).parameters
+        header_kwarg = "additional_headers" if "additional_headers" in connect_params else "extra_headers"
+        connect_kwargs: dict[str, Any] = {
+            header_kwarg: {"Authorization": f"Token {DEEPGRAM_API_KEY}"},
+            "ping_interval": 20,
+            "ping_timeout": 20,
+        }
         async with websockets.connect(
             deepgram_url,
-            additional_headers={"Authorization": f"Token {DEEPGRAM_API_KEY}"},
-            ping_interval=20,
-            ping_timeout=20,
+            **connect_kwargs,
         ) as deepgram:
 
             async def send_audio():
@@ -823,13 +849,25 @@ async def speech_to_text(websocket: WebSocket, section_id: str):
 
                         alternatives = data.get("channel", {}).get("alternatives", [])
                         text = alternatives[0].get("transcript", "").strip() if alternatives else ""
-                        await websocket.send_json({
+                        is_final = bool(data.get("is_final"))
+                        raw_words = alternatives[0].get("words", []) if (is_final and alternatives) else []
+                        word_timings = [
+                            {
+                                "word": str(w.get("word", "")),
+                                "start": float(w.get("start", 0.0)),
+                                "end": float(w.get("end", 0.0)),
+                            }
+                            for w in raw_words
+                        ]
+                        payload: dict[str, Any] = {
                             "type": "transcript",
                             "transcript": text,
-                            "is_final": bool(data.get("is_final")),
+                            "is_final": is_final,
                             "speech_final": bool(data.get("speech_final")),
-                            "is_final": bool(data.get("is_final")),
-                        })
+                        }
+                        if word_timings:
+                            payload["words"] = word_timings
+                        await websocket.send_json(payload)
                 except Exception:
                     pass
 
