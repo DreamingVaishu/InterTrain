@@ -1,14 +1,14 @@
 # InterTrain Backend
 
-Simple FastAPI backend for the InterTrain interview app.
+FastAPI backend for the InterTrain live technical interview simulator.
 
-## Services
+## External Services
 
-- OpenRouter: interview questions, coding problem generation, code review and final interview evaluation.
-- Deepgram: speech-to-text and text-to-speech.
-- Wandbox: code execution and test results for the final coding round.
+- **OpenRouter:** Generates progressive interview questions (Rounds 1–4), practical Round 5 coding problems, code complexity/quality reviews, automatic session titles, missing history summaries, and final interview evaluations.
+- **Deepgram:** Real-time WebSocket Speech-to-Text (`nova-3` with `filler_words=true` and word timings) plus Aura-2 Text-to-Speech WAV synthesis.
+- **Wandbox:** Multi-language sandbox code execution for **Run Code** and Round 5 test-case validation.
 
-## Environment
+## Environment Setup
 
 Copy `.env.example` to `.env`:
 
@@ -16,24 +16,28 @@ Copy `.env.example` to `.env`:
 OPENROUTER_API_KEY=your_openrouter_key
 OPENROUTER_MODEL=openai/gpt-oss-120b
 DEEPGRAM_API_KEY=your_deepgram_key
-
 WANDBOX_URL=https://wandbox.org/api
 ```
 
-
-## Run
+## Run Server
 
 ```bash
 pip install -r requirements.txt
-uvicorn main:app --reload --port 8000
+uvicorn main:app --host 127.0.0.1 --port 8000 --reload
 ```
 
-## Interview flow
+Check health: `GET http://127.0.0.1:8000/health`
 
-1. Round 1 asks for an introduction based on the selected subject.
-2. Rounds 2-4 use the previous question and answer to create the next question.
-3. Round 5 generates a practical coding problem based on the subject and interview history.
-4. The frontend automatically opens the Monaco code editor.
-5. Code is executed against the generated test cases using Wandbox.
-6. OpenRouter reviews the code and real execution results.
-7. The complete interview and coding review are sent to OpenRouter for the final result.
+## API Endpoints & Session Storage
+
+- `POST /api/live-interview/start` — Creates `sections/section_{id}.json` and synthesizes Round 1 TTS audio under `audio/`.
+- `POST /api/live-interview/answer` — Records spoken/typed round answer (or Round 5 `code_explanation`) and advances round progression.
+- `POST /api/live-interview/submit-code` — Executes submitted code across test cases on Wandbox and runs AI code review.
+- `POST /api/live-interview/complete` — Persists `vision_analytics` & `speech_analytics`, computes `duration_seconds`, generates `session_title`, and saves final evaluation.
+- `GET /api/live-interview/sessions` — Lists saved sessions from `sections/` with timestamps, durations, titles, and scores.
+- `GET /api/live-interview/{section_id}` — Returns full section JSON.
+- `PATCH` / `POST /api/live-interview/{section_id}/title` — Renames a saved session (`session_title` & `title_is_custom: true`).
+- `GET /api/live-interview/audio/{filename}` — Streams synthesized WAV audio.
+- `POST /api/run-code` — Runs arbitrary code + custom stdin in Wandbox.
+- `POST /api/summarize-history` — Generates coaching summaries for saved interviews missing one.
+- `WS /ws/live-interview/{section_id}` — Relays browser audio chunks to Deepgram Nova-3 STT and streams back transcripts + word timings.

@@ -15,7 +15,9 @@ import { SettingsModal } from './components/SettingsModal';
 import { ProfileView } from './views/ProfileView';
 import LoginPage, { UserAuthData } from './views/auth/LoginPage';
 import { generateSessionId, extractSessionIdFromUrl } from './utils/session';
-import { getLiveInterviewSection, type InterviewEvaluation } from './services/liveInterview';
+import { getLiveInterviewSection, renameLiveInterviewSection, type InterviewEvaluation } from './services/liveInterview';
+import { generateAutoHistoryTitle, getCustomHistoryTitlesMap, isGenericHistoryTitle } from './utils/historyTitle';
+import { computeDurationSeconds, formatElapsedDuration, formatHistoryDateTime } from './utils/historyTime';
 
 export default function App() {
   const [currentUser, setCurrentUser] = useState<UserAuthData | null>(() => {
@@ -47,19 +49,52 @@ export default function App() {
     return initialSession ? 'practice-setup' : 'home';
   });
   const [folders, setFolders] = useState<HistoryFolder[]>(() => {
+    const customTitles = getCustomHistoryTitlesMap();
+    const upgradeFolder = (folder: HistoryFolder): HistoryFolder => {
+      const seedFolder = INITIAL_FOLDERS.find((s) => s.id === folder.id);
+      return {
+        ...folder,
+        attempts: folder.attempts.map((att) => {
+          const attemptKey = `attempt-${folder.id}-${att.attemptNumber}`;
+          if (customTitles[attemptKey]?.trim()) {
+            return { ...att, title: customTitles[attemptKey].trim() };
+          }
+          if (att.title && !isGenericHistoryTitle(att.title, folder.title, att.role)) {
+            return att;
+          }
+          const seedAtt = seedFolder?.attempts.find((sa) => sa.attemptNumber === att.attemptNumber);
+          const upgradedTitle =
+            seedAtt && !isGenericHistoryTitle(seedAtt.title, folder.title, att.role)
+              ? seedAtt.title
+              : generateAutoHistoryTitle({
+                  role: att.role,
+                  folderTitle: folder.title,
+                  questions: att.questions,
+                  codeProblem: att.codeProblem,
+                  language: att.language,
+                  finalSummary: att.finalSummary,
+                });
+          return { ...att, title: upgradedTitle };
+        }),
+      };
+    };
+
     const saved = localStorage.getItem('intertrain_folders');
     if (saved) {
       try {
         const parsed: HistoryFolder[] = JSON.parse(saved);
-        return INITIAL_FOLDERS.map((initF) => {
+        const merged = INITIAL_FOLDERS.map((initF) => {
           const found = parsed.find((p) => p.id === initF.id);
-          if (!found) return initF;
-          // If mock data has more attempts, prefer the richer mock data
+          if (!found) return upgradeFolder(initF);
           if (found.attempts.length < initF.attempts.length) {
-            return initF;
+            return upgradeFolder(initF);
           }
-          return found;
+          return upgradeFolder(found);
         });
+        const extraFolders = parsed
+          .filter((p) => !INITIAL_FOLDERS.some((initF) => initF.id === p.id))
+          .map(upgradeFolder);
+        return [...merged, ...extraFolders];
       } catch {
         return INITIAL_FOLDERS;
       }
@@ -111,36 +146,73 @@ export default function App() {
     historyId: string,
     newTitle: string,
     folderId?: string,
-    attemptNumber?: number
+    attemptNumber?: number,
+    explicitSectionId?: string
   ) => {
-    // 1. Update folders state
-    setFolders((prevFolders) =>
-      prevFolders.map((folder) => {
-        if (folderId && folder.id !== folderId) return folder;
-        return {
-          ...folder,
-          attempts: folder.attempts.map((attempt) => {
-            if (attemptNumber !== undefined && attempt.attemptNumber === attemptNumber) {
-              return {
-                ...attempt,
-                title: newTitle,
-                role: newTitle,
-              };
-            }
-            return attempt;
-          }),
-        };
-      })
-    );
+    const trimmed = newTitle.trim();
+    if (!trimmed) return;
 
-    // 2. Persist in custom history titles dictionary
+    let linkedSectionId =
+      explicitSectionId ||
+      (historyId.startsWith('sess-') ? historyId.slice(5) : undefined);
+
+    if (!linkedSectionId && folderId && attemptNumber !== undefined) {
+      const targetFolder = folders.find((f) => f.id === folderId);
+      const targetAttempt = targetFolder?.attempts.find(
+        (a) => a.attemptNumber === attemptNumber
+      );
+      linkedSectionId = targetAttempt?.sectionId;
+    }
+
+    // 1. Update folders state (preserve role metadata, only rename title)
+    if (folderId && attemptNumber !== undefined) {
+      setFolders((prevFolders) =>
+        prevFolders.map((folder) => {
+          if (folder.id !== folderId) return folder;
+          return {
+            ...folder,
+            attempts: folder.attempts.map((attempt) =>
+              attempt.attemptNumber === attemptNumber
+                ? { ...attempt, title: trimmed }
+                : attempt
+            ),
+          };
+        })
+      );
+    }
+
+    // 2. Sync open backend review folder if active
+    setSelectedBackendFolder((prev) => {
+      if (!prev) return prev;
+      const matchesBackend =
+        (linkedSectionId && prev.id === `backend-${linkedSectionId}`) ||
+        prev.attempts.some((a) => a.sectionId && a.sectionId === linkedSectionId);
+      if (!matchesBackend) return prev;
+      return {
+        ...prev,
+        attempts: prev.attempts.map((a) => ({ ...a, title: trimmed })),
+      };
+    });
+
+    // 3. Persist in custom history titles dictionary
     try {
       const currentOverrides = JSON.parse(
         localStorage.getItem('intertrain_custom_history_titles') || '{}'
       );
-      currentOverrides[historyId] = newTitle;
+      currentOverrides[historyId] = trimmed;
+      if (linkedSectionId) {
+        currentOverrides[`sess-${linkedSectionId}`] = trimmed;
+      }
       localStorage.setItem('intertrain_custom_history_titles', JSON.stringify(currentOverrides));
     } catch { }
+
+    // 4. Persist to backend JSON storage when linked to a recorded section
+    if (linkedSectionId) {
+      void renameLiveInterviewSection(linkedSectionId, trimmed).catch(() => {});
+    }
+
+    // 5. Notify mounted views (Sidebar / History) to refresh custom title cache immediately
+    window.dispatchEvent(new Event('intertrain-history-renamed'));
   };
 
   const handleLogin = (userData: UserAuthData) => {
@@ -191,13 +263,17 @@ export default function App() {
   const handleSelectBackendSession = async (sectionId: string, historyId: string) => {
     try {
       const detail = await getLiveInterviewSection(sectionId);
-      const parsedDate = detail.started_at
-        ? new Date(detail.started_at).toLocaleDateString('en-US', {
-            month: 'short',
-            day: 'numeric',
-            year: 'numeric',
-          })
-        : 'Recorded';
+      const ts =
+        (detail.completed_at ? Date.parse(detail.completed_at) || 0 : 0) ||
+        (detail.started_at ? Date.parse(detail.started_at) || 0 : 0) ||
+        Date.now();
+      const parsedDate = formatHistoryDateTime(ts, detail.started_at);
+      const durationSecs =
+        typeof detail.duration_seconds === 'number'
+          ? detail.duration_seconds
+          : computeDurationSeconds(detail.started_at, detail.completed_at);
+      const formattedDuration =
+        durationSecs !== null ? formatElapsedDuration(durationSecs) : 'In progress';
 
       const questions: QuestionResponse[] = (detail.rounds || []).map((entry, idx) => ({
         id: String(entry.round ?? idx + 1),
@@ -212,14 +288,31 @@ export default function App() {
         score: detail.final_result?.overall_score ?? 0,
       }));
 
+      const customTitles = getCustomHistoryTitlesMap();
+      const autoGeneratedTitle =
+        detail.session_title && !isGenericHistoryTitle(detail.session_title, detail.subject)
+          ? detail.session_title
+          : generateAutoHistoryTitle({
+              role: detail.subject,
+              folderTitle: detail.subject,
+              questions,
+              codeProblem: detail.coding_problem || undefined,
+              language: detail.code_submission?.language,
+              finalSummary: detail.final_result?.summary,
+            });
+      const resolvedTitle =
+        customTitles[historyId]?.trim() ||
+        customTitles[`sess-${detail.section_id}`]?.trim() ||
+        autoGeneratedTitle;
+
       const attempt: AttemptReview = {
         attemptNumber: 1,
         date: parsedDate,
-        timestamp: detail.started_at ? Date.parse(detail.started_at) || Date.now() : Date.now(),
+        timestamp: ts,
         sectionId: detail.section_id,
-        duration: `~${Math.max(1, (detail.rounds?.length || detail.current_round || 1) * 4)} mins`,
+        duration: formattedDuration,
         role: detail.subject,
-        title: detail.subject,
+        title: resolvedTitle,
         questions,
         finalSummary:
           detail.final_result?.summary ||
@@ -336,14 +429,40 @@ export default function App() {
         ? Math.round(observedVisionConf * 0.5 + evalComm * 0.5)
         : evalComm ?? observedVisionConf ?? 0;
 
+    const autoGeneratedTitle =
+      completedSession.evaluation?.session_title &&
+      !isGenericHistoryTitle(
+        completedSession.evaluation.session_title,
+        targetTitle,
+        completedSession.track.title
+      )
+        ? completedSession.evaluation.session_title
+        : generateAutoHistoryTitle({
+            role: completedSession.track.title,
+            folderTitle: targetTitle,
+            questions: completedSession.questions,
+            codeProblem: completedSession.codeProblem,
+            language: completedSession.language,
+            finalSummary: completedSession.evaluation?.summary,
+          });
+
+    const endedTimestamp =
+      completedSession.evaluation?.completed_at
+        ? Date.parse(completedSession.evaluation.completed_at) || Date.now()
+        : Date.now();
+    const resolvedDuration =
+      typeof completedSession.evaluation?.duration_seconds === 'number'
+        ? formatElapsedDuration(completedSession.evaluation.duration_seconds)
+        : completedSession.duration;
+
     const newAttempt: AttemptReview = {
       attemptNumber: newAttemptNumber,
-      date: 'Today',
-      timestamp: Date.now(),
+      date: formatHistoryDateTime(endedTimestamp),
+      timestamp: endedTimestamp,
       sectionId: completedSession.sessionId,
-      duration: completedSession.duration,
+      duration: resolvedDuration,
       role: completedSession.track.title,
-      title: targetTitle,
+      title: autoGeneratedTitle,
       questions: completedSession.questions,
       finalSummary:
         completedSession.evaluation?.summary ||
@@ -405,6 +524,7 @@ export default function App() {
   const handleResetData = () => {
     setFolders(INITIAL_FOLDERS);
     localStorage.removeItem('intertrain_folders');
+    localStorage.removeItem('intertrain_custom_history_titles');
   };
 
   const selectedFolder =
@@ -423,6 +543,9 @@ export default function App() {
         sessionId={activeSessionId || undefined}
         initialCameraOn={interviewConfig?.isCameraEnabled}
         initialMicMuted={interviewConfig ? !interviewConfig.isMicEnabled : false}
+        initialVideoDeviceId={interviewConfig?.videoDeviceId}
+        initialAudioInputId={interviewConfig?.audioInputDeviceId}
+        initialAudioOutputId={interviewConfig?.audioOutputDeviceId}
         userName={currentUser?.name || 'Candidate'}
         onEndSession={handleEndLiveSession}
         onExit={() => {
@@ -477,7 +600,7 @@ export default function App() {
           selectedHistoryId={currentTab === 'review' ? selectedHistoryId : null}
           onSelectFolder={handleSelectFolder}
           onSelectBackendSession={handleSelectBackendSession}
-          onOpenSettings={() => setCurrentTab('settings')}
+          onOpenSettings={() => setIsSettingsOpen(true)}
           isMobileOpen={isMobileSidebarOpen}
           onCloseMobile={() => setIsMobileSidebarOpen(false)}
           currentUser={currentUser}
@@ -542,6 +665,21 @@ export default function App() {
               onBack={() => setCurrentTab('home')}
               onStartAgain={handleStartAgain}
               onExploreTopics={() => setCurrentTab('practices')}
+              onRenameAttempt={(newTitle, attNumber, secId) => {
+                if (selectedBackendFolder) {
+                  const targetSid = secId || selectedBackendFolder.attempts[0]?.sectionId;
+                  const histId = targetSid ? `sess-${targetSid}` : (selectedHistoryId || '');
+                  handleRenameHistoryItem(histId, newTitle, undefined, undefined, targetSid);
+                } else {
+                  handleRenameHistoryItem(
+                    `attempt-${selectedFolder.id}-${attNumber}`,
+                    newTitle,
+                    selectedFolder.id,
+                    attNumber,
+                    secId
+                  );
+                }
+              }}
             />
           )}
 
@@ -558,6 +696,7 @@ export default function App() {
             <HistoryView
               folders={folders}
               onSelectFolder={handleSelectFolder}
+              onSelectBackendSession={handleSelectBackendSession}
               onStartPractice={() => setCurrentTab('practices')}
               onRenameHistoryItem={handleRenameHistoryItem}
             />

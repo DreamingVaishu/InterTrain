@@ -12,9 +12,27 @@ import {
   ChevronRight,
   Pencil,
   Check,
+  User as UserIcon,
 } from 'lucide-react';
 import { NavTab, HistoryFolder } from '../types';
 import intertrainLogo from '../assets/logo.jpg';
+import {
+  listLiveInterviewSessions,
+  type BackendSessionSummary,
+} from '../services/liveInterview';
+import {
+  generateAutoHistoryTitle,
+  getCustomHistoryTitlesMap,
+  isGenericHistoryTitle,
+  resolveAttemptTitle,
+} from '../utils/historyTitle';
+import {
+  computeDurationSeconds,
+  formatElapsedDuration,
+  formatExactDateTimeTooltip,
+  formatHistoryDateTime,
+  parseHistoryTimestamp,
+} from '../utils/historyTime';
 
 interface SidebarProps {
   currentTab: NavTab;
@@ -35,18 +53,9 @@ interface SidebarProps {
     id: string,
     newTitle: string,
     folderId?: string,
-    attemptNumber?: number
+    attemptNumber?: number,
+    sectionId?: string
   ) => void;
-}
-
-interface BackendSession {
-  section_id: string;
-  subject: string;
-  difficulty: string;
-  status: string;
-  current_round: number;
-  started_at: string;
-  overall_score?: number;
 }
 
 export function Sidebar({
@@ -69,7 +78,7 @@ export function Sidebar({
   const [showProfileMenu, setShowProfileMenu] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
-  const [backendSessions, setBackendSessions] = useState<BackendSession[]>([]);
+  const [backendSessions, setBackendSessions] = useState<BackendSessionSummary[]>([]);
 
   // Inline editing state for history titles
   const [editingHistoryId, setEditingHistoryId] = useState<string | null>(null);
@@ -82,8 +91,7 @@ export function Sidebar({
   // Fetch real backend sessions from disk whenever folders update
   useEffect(() => {
     let active = true;
-    fetch('http://localhost:8000/api/live-interview/sessions')
-      .then((res) => (res.ok ? res.json() : []))
+    listLiveInterviewSessions()
       .then((data) => {
         if (active && Array.isArray(data)) {
           setBackendSessions(data);
@@ -94,6 +102,12 @@ export function Sidebar({
       active = false;
     };
   }, [folders]);
+
+  useEffect(() => {
+    const onRenamed = () => setCustomTitlesVersion((v) => v + 1);
+    window.addEventListener('intertrain-history-renamed', onRenamed);
+    return () => window.removeEventListener('intertrain-history-renamed', onRenamed);
+  }, []);
 
   // Resizing event listeners (drag right border to adjust width, ChatGPT style)
   useEffect(() => {
@@ -152,42 +166,44 @@ export function Sidebar({
     const list: Array<{
       id: string;
       title: string;
+      meta: string;
+      exactTime: string;
       folderId: string;
       attemptNumber?: number;
       sectionId?: string;
       backendSectionId?: string;
+      sortOrder: number;
     }> = [];
 
-    // Read custom titles from localStorage
-    let customTitles: Record<string, string> = {};
-    try {
-      customTitles = JSON.parse(
-        localStorage.getItem('intertrain_custom_history_titles') || '{}'
-      );
-    } catch {}
+    const customTitles = getCustomHistoryTitlesMap();
 
     // 1. Real user attempts stored in folders
     folders.forEach((folder) => {
       folder.attempts.forEach((attempt) => {
         const id = `attempt-${folder.id}-${attempt.attemptNumber}`;
-        const defaultTitle =
-          attempt.title ||
-          (attempt.role
-            ? `${attempt.role} - Attempt ${attempt.attemptNumber}`
-            : `${folder.title} - Attempt ${attempt.attemptNumber}`);
+        const scorePart =
+          typeof attempt.metrics?.overallScore === 'number' && attempt.metrics.overallScore > 0
+            ? ` · ${attempt.metrics.overallScore}%`
+            : '';
+        const dateLabel = formatHistoryDateTime(attempt.timestamp, attempt.date);
+        const exactTime = formatExactDateTimeTooltip(attempt.timestamp, attempt.date);
+        const ts = parseHistoryTimestamp(attempt);
 
         list.push({
           id,
-          title: customTitles[id] || defaultTitle,
+          title: resolveAttemptTitle(attempt, folder.id, folder.title, customTitles),
+          meta: `${dateLabel}${attempt.duration ? ` · ${attempt.duration}` : ''}${scorePart}`,
+          exactTime,
           folderId: folder.id,
           attemptNumber: attempt.attemptNumber,
           sectionId: attempt.sectionId,
+          sortOrder: ts || attempt.attemptNumber,
         });
       });
     });
 
     // 2. Real backend live interview sessions recorded on disk (avoid duplicating attempts already linked by sectionId)
-    backendSessions.forEach((sess) => {
+    backendSessions.forEach((sess, idx) => {
       const alreadyListed = list.some((item) => item.sectionId === sess.section_id);
       if (!alreadyListed && sess.subject) {
         const folderId = sess.subject.toLowerCase().includes('devops')
@@ -201,27 +217,47 @@ export function Sidebar({
           : 'ui-ux';
 
         const id = `sess-${sess.section_id}`;
-        const defaultLabel =
-          typeof sess.overall_score === 'number'
-            ? `${sess.subject} · ${sess.overall_score}%`
-            : sess.subject;
+        const autoTitle =
+          sess.session_title && !isGenericHistoryTitle(sess.session_title, sess.subject)
+            ? sess.session_title
+            : generateAutoHistoryTitle({ role: sess.subject, folderTitle: sess.subject });
+        const rawIso = sess.completed_at || sess.started_at;
+        const ts = parseHistoryTimestamp(rawIso);
+        const datePart = formatHistoryDateTime(ts || rawIso);
+        const exactTime = formatExactDateTimeTooltip(ts || rawIso);
+        const durationSecs =
+          typeof sess.duration_seconds === 'number'
+            ? sess.duration_seconds
+            : computeDurationSeconds(sess.started_at, sess.completed_at);
+        const durationPart =
+          durationSecs !== null ? ` · ${formatElapsedDuration(durationSecs)}` : '';
+        const scorePart =
+          typeof sess.overall_score === 'number' ? ` · ${sess.overall_score}%` : '';
+
         list.push({
           id,
-          title: customTitles[id] || defaultLabel,
+          title: customTitles[id]?.trim() || autoTitle,
+          meta: `${datePart}${durationPart}${scorePart}`,
+          exactTime,
           folderId,
           backendSectionId: sess.section_id,
+          sortOrder: ts || (500 - idx),
         });
       }
     });
 
-    return list;
+    return list.sort((a, b) => b.sortOrder - a.sortOrder);
   }, [folders, backendSessions, customTitlesVersion]);
 
   // Filter real history when search is used
   const filteredHistory = useMemo(() => {
     if (!searchQuery.trim()) return realHistory;
     const q = searchQuery.toLowerCase();
-    return realHistory.filter((item) => item.title.toLowerCase().includes(q));
+    return realHistory.filter(
+      (item) =>
+        item.title.toLowerCase().includes(q) ||
+        item.meta.toLowerCase().includes(q)
+    );
   }, [realHistory, searchQuery]);
 
   // Start editing a history title
@@ -238,12 +274,13 @@ export function Sidebar({
   const saveEditing = (
     id: string,
     folderId?: string,
-    attemptNumber?: number
+    attemptNumber?: number,
+    sectionId?: string
   ) => {
     const trimmed = editingTitle.trim();
     if (trimmed) {
       if (onRenameHistoryItem) {
-        onRenameHistoryItem(id, trimmed, folderId, attemptNumber);
+        onRenameHistoryItem(id, trimmed, folderId, attemptNumber, sectionId);
       }
       setCustomTitlesVersion((v) => v + 1);
     }
@@ -437,13 +474,18 @@ export function Sidebar({
                       ? 'bg-slate-800/90 text-white font-medium border border-blue-500/40 shadow-sm'
                       : 'text-slate-300 hover:text-white hover:bg-slate-800/50'
                   }`}
-                  title={isEditing ? undefined : item.title}
+                  title={isEditing ? undefined : (item.exactTime ? `${item.title} (${item.exactTime})` : item.title)}
                 >
                   {isEditing ? (
                     <form
                       onSubmit={(e) => {
                         e.preventDefault();
-                        saveEditing(item.id, item.folderId, item.attemptNumber);
+                        saveEditing(
+                          item.id,
+                          item.backendSectionId ? undefined : item.folderId,
+                          item.backendSectionId ? undefined : item.attemptNumber,
+                          item.sectionId || item.backendSectionId
+                        );
                       }}
                       onClick={(e) => e.stopPropagation()}
                       className="flex items-center gap-1.5 w-full"
@@ -459,7 +501,7 @@ export function Sidebar({
                           }
                         }}
                         autoFocus
-                        className="flex-1 min-w-0 bg-[#111827] text-[13px] text-white px-2 py-1 rounded-lg border border-blue-500 focus:outline-none ring-1 ring-blue-500/50"
+                        className="flex-1 min-w-0 bg-[#111827] text-[13.5px] font-medium text-white px-2.5 py-1.5 rounded-lg border border-blue-500 focus:outline-none ring-1 ring-blue-500/50"
                       />
                       <button
                         type="submit"
@@ -482,15 +524,26 @@ export function Sidebar({
                     </form>
                   ) : (
                     <>
-                      <span className="text-[13px] font-medium text-slate-200 group-hover:text-white truncate leading-normal flex-1 mr-2">
-                        {item.title}
-                      </span>
+                      <div
+                        onDoubleClick={(e) => {
+                          e.stopPropagation();
+                          startEditing(item.id, item.title);
+                        }}
+                        className="min-w-0 flex-1 mr-1.5 py-0.5"
+                      >
+                        <span className="text-[13.5px] font-semibold text-slate-200 group-hover:text-white line-clamp-2 leading-snug block">
+                          {item.title}
+                        </span>
+                        <span className="text-[11px] text-slate-400/90 truncate block mt-0.5">
+                          {item.meta}
+                        </span>
+                      </div>
                       <button
                         onClick={(e) => {
                           e.stopPropagation();
                           startEditing(item.id, item.title);
                         }}
-                        className="opacity-0 group-hover:opacity-100 p-1 rounded-md text-slate-400 hover:text-white hover:bg-slate-700/60 transition-all shrink-0"
+                        className="opacity-45 sm:opacity-35 group-hover:opacity-100 p-1.5 rounded-md text-slate-400 hover:text-white hover:bg-slate-700/60 transition-all shrink-0 self-start mt-0.5"
                         title="Rename interview"
                         aria-label="Rename interview"
                       >
@@ -517,12 +570,24 @@ export function Sidebar({
               <button
                 onClick={() => {
                   setShowProfileMenu(false);
-                  onSelectTab('settings');
+                  onSelectTab('profile');
+                  if (onCloseMobile) onCloseMobile();
+                }}
+                className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium text-slate-300 hover:text-white hover:bg-slate-800 transition-colors text-left cursor-pointer"
+              >
+                <UserIcon className="w-4 h-4 text-slate-400" />
+                <span>Profile</span>
+              </button>
+
+              <button
+                onClick={() => {
+                  setShowProfileMenu(false);
+                  onOpenSettings();
                 }}
                 className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium text-slate-300 hover:text-white hover:bg-slate-800 transition-colors text-left cursor-pointer"
               >
                 <Settings className="w-4 h-4 text-slate-400" />
-                <span>Settings</span>
+                <span>Preferences</span>
               </button>
 
               <button

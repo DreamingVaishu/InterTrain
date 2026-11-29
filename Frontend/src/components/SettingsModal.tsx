@@ -24,6 +24,13 @@ export function loadPreferences(): InterTrainPreferences {
   return { interviewerStyle: 'rigorous', enableVoiceSynth: true, autoStartTimer: true };
 }
 
+export function savePreferences(prefs: InterTrainPreferences) {
+  try {
+    localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
+    window.dispatchEvent(new Event('intertrain-preferences-updated'));
+  } catch {}
+}
+
 interface SettingsModalProps {
   isOpen: boolean;
   onClose: () => void;
@@ -38,13 +45,30 @@ export function SettingsModal({ isOpen, onClose, onResetData }: SettingsModalPro
   const [didReset, setDidReset] = useState(false);
 
   useEffect(() => {
-    try {
-      localStorage.setItem(
-        PREFS_KEY,
-        JSON.stringify({ interviewerStyle, enableVoiceSynth, autoStartTimer })
-      );
-    } catch {}
-  }, [interviewerStyle, enableVoiceSynth, autoStartTimer]);
+    const syncFromStorage = () => {
+      const latest = loadPreferences();
+      setInterviewerStyle(latest.interviewerStyle);
+      setEnableVoiceSynth(latest.enableVoiceSynth);
+      setAutoStartTimer(latest.autoStartTimer);
+    };
+    if (isOpen) {
+      syncFromStorage();
+    }
+    window.addEventListener('intertrain-preferences-updated', syncFromStorage);
+    return () => window.removeEventListener('intertrain-preferences-updated', syncFromStorage);
+  }, [isOpen]);
+
+  const updateAndSave = (next: Partial<InterTrainPreferences>) => {
+    const merged: InterTrainPreferences = {
+      interviewerStyle: next.interviewerStyle ?? interviewerStyle,
+      enableVoiceSynth: next.enableVoiceSynth ?? enableVoiceSynth,
+      autoStartTimer: next.autoStartTimer ?? autoStartTimer,
+    };
+    setInterviewerStyle(merged.interviewerStyle);
+    setEnableVoiceSynth(merged.enableVoiceSynth);
+    setAutoStartTimer(merged.autoStartTimer);
+    savePreferences(merged);
+  };
 
   if (!isOpen) return null;
 
@@ -74,7 +98,7 @@ export function SettingsModal({ isOpen, onClose, onResetData }: SettingsModalPro
               {(['supportive', 'balanced', 'rigorous'] as const).map((style) => (
                 <button
                   key={style}
-                  onClick={() => setInterviewerStyle(style)}
+                  onClick={() => updateAndSave({ interviewerStyle: style })}
                   className={`py-2.5 px-3 rounded-xl text-xs font-bold capitalize transition-all border ${
                     interviewerStyle === style
                       ? 'bg-[#0c3e74] border-blue-500 text-white'
@@ -97,17 +121,17 @@ export function SettingsModal({ isOpen, onClose, onResetData }: SettingsModalPro
               <input
                 type="checkbox"
                 checked={enableVoiceSynth}
-                onChange={(e) => setEnableVoiceSynth(e.target.checked)}
+                onChange={(e) => updateAndSave({ enableVoiceSynth: e.target.checked })}
                 className="w-4 h-4 accent-[#0c3e74] rounded"
               />
             </label>
 
             <label className="flex items-center justify-between cursor-pointer">
-              <span className="text-neutral-300">Auto-start 5:00 interview timer</span>
+              <span className="text-neutral-300">Auto-start interview countdown timer</span>
               <input
                 type="checkbox"
                 checked={autoStartTimer}
-                onChange={(e) => setAutoStartTimer(e.target.checked)}
+                onChange={(e) => updateAndSave({ autoStartTimer: e.target.checked })}
                 className="w-4 h-4 accent-[#0c3e74] rounded"
               />
             </label>

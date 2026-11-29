@@ -1,107 +1,76 @@
-# 💻 InterTrain - Frontend Web Application
+# InterTrain - Frontend Web Application
 
-The client-side single-page application (SPA) for **InterTrain**, built with **React 19**, **TypeScript**, **Vite**, and **Tailwind CSS**. It provides a real-time, multi-modal simulation environment featuring voice streaming, dual-mode workspace (2x2 video conference and Monaco-style code editor), pre-interview diagnostics, and post-session scorecards.
-
----
-
-## 🚀 Technology Stack
-
-- **Framework**: [React 19](https://react.dev/) + [TypeScript](https://www.typescriptlang.org/)
-- **Bundler & Dev Server**: [Vite](https://vitejs.dev/) (fast HMR, optimized production chunks)
-- **Styling**: [Tailwind CSS](https://tailwindcss.com/) with tailored dark navy glassmorphism palette
-- **Icons**: [Lucide React](https://lucide.dev/)
-- **Media & Audio**:
-  - `navigator.mediaDevices.getUserMedia` (Webcam & Microphone capture)
-  - `AudioContext` & `AnalyserNode` (Real-time microphone decibel volume meter)
-  - HTML5 Audio API (Dynamic TTS speech playback)
-  - WebSocket Client (Raw audio PCM/WebM streaming to backend Deepgram relay)
+React 19 + TypeScript + Vite client application for **InterTrain**, providing real-time camera/microphone diagnostics, MediaPipe face & posture telemetry, bidirectional Deepgram speech interaction, an integrated Monaco coding workspace, synced history management, and analytics scorecards.
 
 ---
 
-## 📁 Directory Structure
+## Technology Stack
+
+- **Framework:** React 19 + TypeScript (`~5.8`)
+- **Bundler:** Vite 6 (runs dev server on `http://localhost:3000`)
+- **Styling:** Tailwind CSS v4 (`@tailwindcss/vite`) + Lucide React icons
+- **Computer Vision:** `@mediapipe/tasks-vision` (`FaceLandmarker` + `PoseLandmarker`, WASM hosted under `public/mediapipe/wasm/`)
+- **Code Workspace:** Integrated `MonacoEditor` supporting Python, JavaScript, TypeScript, Java, and C++
+- **Audio & Streaming:** MediaDevices API, Web Audio API (`AnalyserNode`, speaker test chime, `setSinkId` output routing), HTML5 Audio, WebSocket STT client
+
+---
+
+## Directory Structure
 
 ```
 Frontend/src/
-├── assets/                  # Brand assets (InterTrain logo)
-├── components/              # Reusable UI widgets and presentation elements
-│   ├── Sidebar.tsx          # Navigation rail with flyout sub-menus & brand logo
-│   ├── RobotAssistant.tsx   # Interactive animated mascot (waving, thinking, talking)
-│   ├── FolderCard.tsx       # Practice & attempt history folder card
-│   ├── SettingsModal.tsx    # User settings and local session cache controls
-│   ├── UserAvatar.tsx       # Candidate avatar badge
-│   └── GraduationWatermark.tsx # Subtle branding background watermark
-├── views/                   # Full-page routed screens
-│   ├── HomeView.tsx         # Dashboard overview, quick practice links, scheduled cards
-│   ├── PracticesView.tsx    # Practice tracks (DevOps, Data, Backend, UI/UX)
-│   ├── InterviewSetupView.tsx # Pre-interview hardware testing (mic meter, camera feed)
-│   ├── LivePracticeView.tsx # Live interview room (Conference & VS Code workspace dual-modes)
-│   ├── AttemptReviewView.tsx# Post-interview evaluation scorecard, audio review, tips
-│   ├── HistoryView.tsx      # Comprehensive attempt history catalog
-│   ├── AnalyticsView.tsx    # Metric progressions, radar charts, and confidence trends
-│   ├── BestPracticesView.tsx# Behavioral interview frameworks (STAR method)
-│   └── auth/LoginPage.tsx   # Authentication (Email/Password & 1-Click Guest Demo Mode)
-├── data/
-│   └── mockData.ts          # Seed practice tracks and initial attempt folders
-├── types.ts                 # TypeScript interfaces and domain models
-└── utils/
-    └── session.ts           # 19-digit session ID generator and URL synchronization
+├── assets/                          # Brand images & login artwork
+├── components/
+│   ├── Sidebar.tsx                  # Resizable nav rail, searchable Recents, inline rename, profile menu
+│   ├── RobotAssistant.tsx           # Interactive mascot component
+│   ├── MonacoEditor.tsx             # Scratch code editor
+│   ├── SettingsModal.tsx            # Synced intertrain_preferences modal (voice, timer, rigor)
+│   └── vision/
+│       ├── FaceTrackingOverlay.tsx  # Real-time 478-point wireframe & iris canvas overlay
+│       └── ConfidenceAnalysisBar.tsx# Real-time observable vision metrics bar
+├── hooks/
+│   └── useVisionSystem.ts           # MediaPipe inference loop, luminance & observable summary hook
+├── services/
+│   ├── liveInterview.ts             # Backend REST API client (/api/live-interview/*)
+│   └── codeExecution.ts             # Sandbox Run & Submit API client
+├── utils/
+│   ├── session.ts                   # 19-digit session ID generation & /projects/:id routing
+│   ├── speechAnalytics.ts           # Live & session WPM, filler words, pauses & fluency calculations
+│   ├── historyTitle.ts              # Auto topic-title generator & custom rename cache resolver
+│   └── historyTime.ts               # Accurate local date/time formatting & elapsed durations
+├── views/
+│   ├── HomeView.tsx                 # Dashboard, Quick-Launch mock session, Recent Activity
+│   ├── PracticesView.tsx            # Category-filtered practice sets & track launcher
+│   ├── InterviewSetupView.tsx       # Camera/Mic/Speaker checks, Quick Checklist & Setup Help modal
+│   ├── LivePracticeView.tsx         # 2x2 Spotlight room, IDE coding mode, typed fallback & telemetry
+│   ├── AttemptReviewView.tsx        # Evaluation donut, coding review, vision/speech breakdown & inline rename
+│   ├── HistoryView.tsx              # Local + backend session browser with search, timestamps & inline edit
+│   ├── AnalyticsView.tsx            # Score trend chart, skill bars & domain readiness
+│   ├── BestPracticesView.tsx        # Theme-matched searchable Help Center, guides & FAQ accordion
+│   ├── ProfileView.tsx              # Persisted candidate profile, resume metadata & calibration controls
+│   └── auth/LoginPage.tsx           # Sign-in, Sign-up, recovery guidance & Instant Developer Mode
+├── data/mockData.ts                 # Seed tracks & initial sample attempts
+├── types.ts                         # Shared interfaces (SpeechAnalytics, VisionAnalytics, InterviewConfig, etc.)
+└── App.tsx                          # Root state, URL routing & cross-view rename/preference sync
 ```
 
 ---
 
-## 🛠️ Getting Started
+## Commands
 
-### Prerequisites
-- **Node.js**: `v18.x` or `v20.x`+ (LTS recommended)
-- **npm**: `v9.x`+
-
-### Installation & Setup
-
-1. Navigate to the `Frontend` directory:
-   ```bash
-   cd Frontend
-   ```
-
-2. Install dependencies:
-   ```bash
-   npm install
-   ```
-
-3. Start the development server:
-   ```bash
-   npm run dev
-   ```
-   The application will be available at: **`http://localhost:3000`**
-
-4. Build for production:
-   ```bash
-   npm run build
-   ```
-
-5. Preview the production build locally:
-   ```bash
-   npm run preview
-   ```
+```bash
+cd Frontend
+npm install          # Install packages
+npm run dev          # Start Vite dev server at http://localhost:3000
+npm run lint         # Run TypeScript check (tsc --noEmit)
+npm run build        # Build production bundle into dist/
+npm run preview      # Preview production build
+```
 
 ---
 
-## 🔑 Key Views & Features
+## Backend Connectivity
 
-| View | Component | Description |
-| :--- | :--- | :--- |
-| **Authentication** | [`views/auth/LoginPage.tsx`](file:///src/views/auth/LoginPage.tsx) | Secure login & signup with instant **"Guest / Demo Mode"** bypass for rapid development testing. |
-| **Dashboard** | [`views/HomeView.tsx`](file:///src/views/HomeView.tsx) | Personalized greeting, quick practice shortcuts, upcoming mock interview cards, and track cards. |
-| **Hardware Setup** | [`views/InterviewSetupView.tsx`](file:///src/views/InterviewSetupView.tsx) | Live camera feed check, Web Audio API microphone volume meter, and difficulty level selector (**Junior**, **Intermediate**, **Senior**). |
-| **Live Interview** | [`views/LivePracticeView.tsx`](file:///src/views/LivePracticeView.tsx) | Dual-mode interview workspace: **Conference 2x2 Screen** (3 AI services + candidate) and **VS Code IDE Workspace** (code editor, terminal, webcam, AI cards). |
-| **Attempt Review** | [`views/AttemptReviewView.tsx`](file:///src/views/AttemptReviewView.tsx) | Comprehensive evaluation scorecard with score percentages, question-by-question audio replay, and AI recommendations. |
-| **History** | [`views/HistoryView.tsx`](file:///src/views/HistoryView.tsx) | Historical records of completed interviews organized by track folders. |
-
----
-
-## 🔗 Backend Connectivity
-
-By default, the frontend interacts with the FastAPI backend running on `http://localhost:8000`:
-- **REST Endpoints**: `http://localhost:8000/api/live-interview/*`
-- **WebSocket Streaming**: `ws://localhost:8000/ws/live-interview/{section_id}`
-
-Ensure the Backend server is running concurrently before initiating live interview sessions.
+Defaults to `http://localhost:8000` (configurable via `VITE_API_URL` in `Frontend/.env`):
+- **REST Endpoints:** `http://localhost:8000/api/live-interview/*`, `/api/run-code`, `/api/summarize-history`
+- **WebSocket Streaming:** `ws://localhost:8000/ws/live-interview/{section_id}`

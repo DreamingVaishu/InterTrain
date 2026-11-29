@@ -185,15 +185,27 @@ export function PracticesView({
     });
   }, [selectedCategory, showBookmarkedOnly, bookmarkedSetIds, sortBy]);
 
-  // Click on a practice set to start
+  // Click on a practice set to start — map each set directly to its real PracticeTrack
   const handleLaunchPracticeSet = (set: PracticeCardItem) => {
+    const trackIdMap: Record<string, string> = {
+      'docker-basics': 'devops-full',
+      'sql-joins': 'data-manager-track',
+      'rest-api-dev': 'backend-systems',
+      'react-components': 'ui-ux-design',
+      'system-design-basics': 'backend-systems',
+      'dsa-arrays-strings': 'backend-systems',
+    };
+
+    const mappedId = trackIdMap[set.id];
     const matchedTrack =
+      (mappedId ? tracks.find((t) => t.id === mappedId) : undefined) ||
       tracks.find(
         (t) =>
           t.title.toLowerCase().includes(set.category.toLowerCase()) ||
           t.category.toLowerCase().includes(set.category.toLowerCase()) ||
           t.topics.some((top) => top.toLowerCase().includes(set.title.toLowerCase()))
-      ) || tracks[0];
+      ) ||
+      tracks[0];
 
     onSelectTrack(matchedTrack);
   };

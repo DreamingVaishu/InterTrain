@@ -16,6 +16,8 @@ import {
 } from 'lucide-react';
 import { HistoryFolder } from '../types';
 import { RobotAssistant } from '../components/RobotAssistant';
+import { resolveAttemptTitle } from '../utils/historyTitle';
+import { formatHistoryDateTime, parseHistoryTimestamp } from '../utils/historyTime';
 
 interface HomeViewProps {
   folders: HistoryFolder[];
@@ -52,10 +54,10 @@ export function HomeView({
         items.push({
           folderId: folder.id,
           attemptNumber: att.attemptNumber,
-          title: att.role || att.title || folder.title,
-          date: att.date,
+          title: resolveAttemptTitle(att, folder.id, folder.title),
+          date: formatHistoryDateTime(att.timestamp, att.date),
           score: att.metrics?.overallScore,
-          timestamp: att.timestamp ?? 0,
+          timestamp: parseHistoryTimestamp(att),
           hasCode: Boolean(att.code && att.code.trim().length > 0),
         });
       });
@@ -403,10 +405,10 @@ export function HomeView({
                       )}
                     </div>
                     <div className="min-w-0">
-                      <p className="text-xs font-bold text-slate-900 truncate">
+                      <p className="text-xs font-bold text-slate-900 line-clamp-2 leading-snug">
                         {item.title}
                       </p>
-                      <p className="text-[11px] text-slate-500 mt-0.5 truncate">
+                      <p className="text-[11px] text-slate-500 mt-1 truncate">
                         {item.date}
                         {typeof item.score === 'number' ? ` · ${item.score}%` : ''}
                       </p>

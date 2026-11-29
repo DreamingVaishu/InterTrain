@@ -85,6 +85,10 @@ class RunCodeRequest(BaseModel):
     test_input: str = ""
 
 
+class RenameSessionRequest(BaseModel):
+    title: str = Field(min_length=1, max_length=160)
+
+
 def now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -145,12 +149,135 @@ async def ask_ai(prompt: str, temperature: float = 0.4) -> str:
     return text
 
 
+def compute_section_duration_seconds(section: dict[str, Any]) -> int | None:
+    started_raw = section.get("started_at")
+    if not started_raw:
+        return None
+    try:
+        start_dt = datetime.fromisoformat(str(started_raw).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+    end_candidates = [section.get("completed_at")]
+    for rnd in reversed(section.get("rounds") or []):
+        end_candidates.extend([
+            rnd.get("explanation_received_at"),
+            rnd.get("answer_received_at"),
+            rnd.get("question_generated_at"),
+        ])
+
+    for end_raw in end_candidates:
+        if not end_raw:
+            continue
+        try:
+            end_dt = datetime.fromisoformat(str(end_raw).replace("Z", "+00:00"))
+            secs = int(round((end_dt - start_dt).total_seconds()))
+            if secs >= 0:
+                return secs
+        except ValueError:
+            continue
+    return None
+
+
 def interview_history(section: dict[str, Any]) -> str:
     return "\n\n".join(
         f"Round {item['round']}\nQuestion: {item['question']}\nCandidate answer: {item.get('answer', '')}"
         for item in section["rounds"]
         if item.get("answer")
     )
+
+
+def build_fallback_session_title(section: dict[str, Any]) -> str:
+    subject = str(section.get("subject") or "Technical Interview").strip()
+    clean_subject = re.sub(r"\s+with\s+gemini\s+and\s+claude", "", subject, flags=re.IGNORECASE).strip()
+
+    topic_rules = [
+        (r"\bci/?cd\b|pipeline|canary|argocd", "CI/CD Pipelines"),
+        (r"\bkubernetes\b|\bk8s\b|rollingupdate|pods|readiness", "Kubernetes Rollouts"),
+        (r"\bdocker\b|container|multi-stage", "Docker Containers"),
+        (r"\bterraform\b|\biac\b|infrastructure as code", "Terraform IaC"),
+        (r"\bhigh availability\b|failover|distributed system", "High Availability"),
+        (r"\bmonitoring\b|logging|prometheus|grafana|observability", "Observability & SRE"),
+        (r"\bcache\b|redis|stampede", "Distributed Caching"),
+        (r"\brest\b|restful|api|idempoten|gateway", "API Design & Architecture"),
+        (r"\bsql\b|database|shard|partition|schema", "Database Engineering"),
+        (r"\betl\b|airflow|lineage|snowflake|dbt|pipeline", "Data Pipelines & Lineage"),
+        (r"\bwcag\b|accessibility|contrast|keyboard", "WCAG Accessibility"),
+        (r"\bdesign token|atomic design|component|figma", "Design Systems & Tokens"),
+        (r"\btransformer|attention|lora|rag|llm", "LLM & Transformer Systems"),
+        (r"\bkafka|queue|async|concurrency|event", "Async & Event Streaming"),
+    ]
+
+    questions_text = " ".join(
+        f"{item.get('question', '')} {item.get('answer', '')}"
+        for item in section.get("rounds", [])
+    )
+    coding_problem = section.get("coding_problem") or {}
+    combined = f"{questions_text} {coding_problem.get('question', '')}"
+
+    topics: list[str] = []
+    for pattern, label in topic_rules:
+        if re.search(pattern, combined, re.IGNORECASE) and label not in topics:
+            topics.append(label)
+            if len(topics) >= 2:
+                break
+
+    lang = str((section.get("code_submission") or {}).get("language") or coding_problem.get("language") or "").strip()
+    has_coding = bool(coding_problem.get("question"))
+    coding_suffix = f"{lang.capitalize() + ' ' if lang else ''}Live Coding" if has_coding else ""
+
+    if len(topics) >= 2:
+        return (
+            f"{clean_subject}: {topics[0]}, {topics[1]} & {coding_suffix}"
+            if coding_suffix
+            else f"{clean_subject}: {topics[0]} & {topics[1]}"
+        )
+    if len(topics) == 1:
+        return (
+            f"{clean_subject}: {topics[0]} & {coding_suffix}"
+            if coding_suffix
+            else f"{clean_subject}: {topics[0]} Deep Dive"
+        )
+    if coding_suffix:
+        return f"{clean_subject}: Technical Concepts & {coding_suffix}"
+
+    rounds = section.get("rounds", [])
+    if len(rounds) <= 1:
+        return f"{clean_subject}: Candidate Background & Core Foundations"
+    return f"{clean_subject}: Multi-Round Technical Assessment ({len(rounds)} Rounds)"
+
+
+async def generate_session_title(section: dict[str, Any]) -> str:
+    fallback = build_fallback_session_title(section)
+    rounds_summary = "\n".join(
+        f"Round {r.get('round')}: {str(r.get('question', ''))[:160]}"
+        for r in section.get("rounds", [])[:5]
+    )
+    coding_q = str((section.get("coding_problem") or {}).get("question", ""))[:220]
+    prompt = f"""
+Create a concise, descriptive, human-readable title (5 to 9 words) for this completed technical interview session, similar to ChatGPT conversation titles.
+
+Subject: {section.get('subject', 'Technical Interview')}
+Questions & Topics Covered:
+{rounds_summary or 'Initial introductory round'}
+Coding Challenge: {coding_q or 'None'}
+
+Rules:
+- Return ONLY the plain title text (no quotes, no markdown, no trailing period).
+- Include the specific technical topics covered (e.g., "Backend: Cache Stampede Mitigation & Python Arrays").
+- Do NOT return generic names like just "Backend" or "Attempt 1".
+"""
+    try:
+        candidate = (await ask_ai(prompt, temperature=0.3)).strip().strip('"\'`').rstrip(".,:")
+        candidate = re.sub(r"\s+", " ", candidate)
+        if (
+            12 <= len(candidate) <= 100
+            and candidate.lower() != str(section.get("subject", "")).strip().lower()
+        ):
+            return candidate
+    except Exception:
+        pass
+    return fallback
 
 
 async def generate_normal_question(section: dict[str, Any]) -> str:
@@ -475,6 +602,8 @@ async def start_interview(request: StartInterviewRequest):
         "section_id": request.section_id,
         "subject": request.subject,
         "difficulty": request.difficulty,
+        "session_title": f"{request.subject}: Background & Foundational Concepts",
+        "title_is_custom": False,
         "status": "in_progress",
         "total_rounds": 5,
         "current_round": 1,
@@ -499,6 +628,8 @@ async def start_interview(request: StartInterviewRequest):
         "answer_received_at": None,
         "type": "interview",
     })
+    if not section.get("title_is_custom"):
+        section["session_title"] = build_fallback_session_title(section)
     save_section(section)
 
     return {
@@ -507,6 +638,7 @@ async def start_interview(request: StartInterviewRequest):
         "total_rounds": 5,
         "question": question,
         "audio_url": audio_url,
+        "session_title": section["session_title"],
         "round_type": "interview",
         "completed": False,
     }
@@ -549,6 +681,8 @@ async def submit_answer(request: AnswerRequest):
             "answer_received_at": None,
             "type": "coding",
         })
+        if not section.get("title_is_custom"):
+            section["session_title"] = build_fallback_session_title(section)
         save_section(section)
         return {
             "section_id": request.section_id,
@@ -556,6 +690,7 @@ async def submit_answer(request: AnswerRequest):
             "total_rounds": 5,
             "question": problem["question"],
             "audio_url": audio_url,
+            "session_title": section.get("session_title"),
             "round_type": "coding",
             "coding_problem": problem,
             "completed": False,
@@ -571,6 +706,8 @@ async def submit_answer(request: AnswerRequest):
         "answer_received_at": None,
         "type": "interview",
     })
+    if not section.get("title_is_custom"):
+        section["session_title"] = build_fallback_session_title(section)
     save_section(section)
 
     return {
@@ -579,6 +716,7 @@ async def submit_answer(request: AnswerRequest):
         "total_rounds": 5,
         "question": question,
         "audio_url": audio_url,
+        "session_title": section.get("session_title"),
         "round_type": "interview",
         "completed": False,
     }
@@ -676,13 +814,23 @@ spoken answers, observable delivery indicators (if supplied), and the actual cod
     except json.JSONDecodeError:
         raise HTTPException(status_code=502, detail="AI returned an invalid final evaluation")
 
+    if not section.get("title_is_custom"):
+        section["session_title"] = await generate_session_title(section)
+
     section["status"] = "completed"
     section["completed_at"] = now()
+    duration_seconds = compute_section_duration_seconds(section)
+    if duration_seconds is not None:
+        section["duration_seconds"] = duration_seconds
     section["final_result"] = result
     save_section(section)
 
     return {
         **result,
+        "session_title": section.get("session_title"),
+        "started_at": section.get("started_at"),
+        "completed_at": section.get("completed_at"),
+        "duration_seconds": section.get("duration_seconds"),
         "coding_problem": section.get("coding_problem"),
         "code_submission": section.get("code_submission"),
         "code_execution": section.get("code_execution"),
@@ -739,10 +887,13 @@ async def list_sections():
                 sessions.append({
                     "section_id": data.get("section_id"),
                     "subject": data.get("subject", "Technical Interview"),
-                    "difficulty": data.get("difficulty", "Intermediate"),
+                    "session_title": data.get("session_title") or build_fallback_session_title(data),
+                    "difficulty": data.get("difficulty", "Adaptive"),
                     "status": data.get("status", "in_progress"),
                     "current_round": data.get("current_round", 1),
                     "started_at": data.get("started_at"),
+                    "completed_at": data.get("completed_at"),
+                    "duration_seconds": data.get("duration_seconds") if isinstance(data.get("duration_seconds"), (int, float)) else compute_section_duration_seconds(data),
                     "overall_score": (data.get("final_result") or {}).get("overall_score"),
                 })
             except Exception:
@@ -750,9 +901,32 @@ async def list_sections():
     return sessions
 
 
+@app.patch("/api/live-interview/{section_id}/title")
+@app.post("/api/live-interview/{section_id}/title")
+async def rename_section_title(section_id: str, request: RenameSessionRequest):
+    trimmed = request.title.strip()
+    if not trimmed:
+        raise HTTPException(status_code=400, detail="Session title cannot be empty")
+    section = load_section(section_id)
+    section["session_title"] = trimmed
+    section["title_is_custom"] = True
+    save_section(section)
+    return {
+        "section_id": section.get("section_id", section_id),
+        "session_title": trimmed,
+    }
+
+
 @app.get("/api/live-interview/{section_id}")
 async def get_section(section_id: str):
-    return load_section(section_id)
+    section = load_section(section_id)
+    if not section.get("session_title"):
+        section["session_title"] = build_fallback_session_title(section)
+    if section.get("duration_seconds") is None:
+        computed_duration = compute_section_duration_seconds(section)
+        if computed_duration is not None:
+            section["duration_seconds"] = computed_duration
+    return section
 
 
 @app.get("/api/live-interview/audio/{filename}")

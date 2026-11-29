@@ -3,6 +3,9 @@ export type NavTab = 'home' | 'practices' | 'analytics' | 'best-practices' | 're
 export interface InterviewConfig {
   isCameraEnabled: boolean;
   isMicEnabled: boolean;
+  videoDeviceId?: string;
+  audioInputDeviceId?: string;
+  audioOutputDeviceId?: string;
 }
 
 export interface QuestionResponse {

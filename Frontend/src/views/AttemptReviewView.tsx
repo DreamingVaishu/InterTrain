@@ -29,10 +29,14 @@ import {
   Layers,
   Flame,
   CheckCheck,
+  Pencil,
+  X,
 } from 'lucide-react';
 import { HistoryFolder, AttemptReview, QuestionResponse } from '../types';
 import { RobotAssistant } from '../components/RobotAssistant';
 import { generateHistorySummary } from '../services/liveInterview';
+import { resolveAttemptTitle } from '../utils/historyTitle';
+import { formatExactDateTimeTooltip, formatHistoryDateTime } from '../utils/historyTime';
 
 interface AttemptReviewViewProps {
   folder: HistoryFolder;
@@ -40,6 +44,7 @@ interface AttemptReviewViewProps {
   onBack: () => void;
   onStartAgain: (folderTitle: string) => void;
   onExploreTopics?: () => void;
+  onRenameAttempt?: (newTitle: string, attemptNumber: number, sectionId?: string) => void;
 }
 
 type ReviewTab =
@@ -55,6 +60,7 @@ export function AttemptReviewView({
   onBack,
   onStartAgain,
   onExploreTopics,
+  onRenameAttempt,
 }: AttemptReviewViewProps) {
   // Sort attempts descending so the latest attempt (e.g. Attempt 5) is first
   const sortedAttempts = useMemo(() => {
@@ -116,6 +122,8 @@ export function AttemptReviewView({
   const [generatedSummary, setGeneratedSummary] = useState('');
   const [summaryLoading, setSummaryLoading] = useState(false);
   const [summaryError, setSummaryError] = useState('');
+  const [isEditingTitle, setIsEditingTitle] = useState(false);
+  const [draftTitle, setDraftTitle] = useState('');
 
   // Sync index if initialAttemptNumber changes
   useEffect(() => {
@@ -130,6 +138,12 @@ export function AttemptReviewView({
   }, [initialAttemptNumber, sortedAttempts]);
 
   const currentAttempt = sortedAttempts[selectedAttemptIndex] || sortedAttempts[0];
+  const resolvedAttemptTitle = resolveAttemptTitle(currentAttempt, folder.id, folder.title);
+
+  useEffect(() => {
+    setIsEditingTitle(false);
+    setDraftTitle('');
+  }, [currentAttempt?.attemptNumber, currentAttempt?.sectionId]);
 
   useEffect(() => {
     let cancelled = false;
@@ -170,54 +184,19 @@ export function AttemptReviewView({
     };
   }, [currentAttempt, folder.title]);
 
-  // Questions for this attempt (with fallback formatting if empty)
+  // Questions for this attempt (preserve empty state when no spoken Q&As were recorded)
   const displayQuestions: QuestionResponse[] = useMemo(() => {
-    if (currentAttempt.questions && currentAttempt.questions.length > 0) {
-      return currentAttempt.questions;
-    }
-    // Safe fallback questions if an attempt had no recorded questions
-    return [
-      {
-        id: 'q1-fallback',
-        question: `What are the core architectural principles of ${folder.title}?`,
-        shortFeedback: 'Clear and concise explanation with good real-world examples.',
-        score: 10,
-        timeSpent: '3m 15s',
-        category: 'Architecture',
-        response:
-          'High availability, separation of concerns, scalability through decoupling, and end-to-end observability with automated feedback loops.',
-        feedback: 'Clear and concise explanation with good real-world examples.',
-      },
-      {
-        id: 'q2-fallback',
-        question: 'How do you approach real-time debugging during production outages?',
-        shortFeedback: 'Well-structured answer covering triage, mitigation, and post-mortem.',
-        score: 9,
-        timeSpent: '4m 30s',
-        category: 'Incident Response',
-        response:
-          'First isolate impact and stabilize through rollback or traffic re-routing. Inspect metric telemetry (golden signals), examine logs, reproduce safely, and draft a blameless post-mortem.',
-        feedback: 'Well-structured answer covering all key stages with relevant tools.',
-      },
-      {
-        id: 'q3-fallback',
-        question: 'Explain trade-offs between vertical scaling and horizontal scaling.',
-        shortFeedback: 'Good comparison with clear understanding of concepts.',
-        score: 9,
-        timeSpent: '3m 45s',
-        category: 'Scalability',
-        response:
-          'Vertical scaling has hard hardware ceilings and requires downtime, while horizontal scaling introduces distributed state complexity, load balancing requirements, and network latency.',
-        feedback: 'Good comparison with clear understanding of concepts.',
-      },
-    ];
-  }, [currentAttempt, folder]);
+    return Array.isArray(currentAttempt.questions) ? currentAttempt.questions : [];
+  }, [currentAttempt]);
 
   // Expand / collapse state for accordion items
   const [expandedQuestionIds, setExpandedQuestionIds] = useState<Set<string>>(() => {
-    // By default keep question 1 expanded
     return new Set(displayQuestions.length > 0 ? [displayQuestions[0].id] : []);
   });
+
+  useEffect(() => {
+    setExpandedQuestionIds(new Set(displayQuestions.length > 0 ? [displayQuestions[0].id] : []));
+  }, [currentAttempt?.attemptNumber, currentAttempt?.sectionId, folder.id, displayQuestions]);
 
   const toggleQuestion = (qId: string) => {
     setExpandedQuestionIds((prev) => {
@@ -293,8 +272,8 @@ export function AttemptReviewView({
     (overallScore >= 90
       ? 'Strong technical agility demonstrated! Keep practicing to reach the next level!'
       : overallScore >= 80
-      ? 'Great architectural depth shown! Polish a few edge cases to achieve mastery!'
-      : 'Solid baseline performance! Use structured STAR answers to level up your score!');
+        ? 'Great architectural depth shown! Polish a few edge cases to achieve mastery!'
+        : 'Solid baseline performance! Use structured STAR answers to level up your score!');
 
   // Key Strengths list (matching screenshot reference)
   const strengthsList = currentAttempt.strengths || [
@@ -334,12 +313,76 @@ export function AttemptReviewView({
                 <Video className="w-6 h-6" />
               </div>
 
-              <div>
-                <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
+              <div className="min-w-0 flex-1">
+                {isEditingTitle ? (
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      const trimmed = draftTitle.trim();
+                      if (trimmed && onRenameAttempt) {
+                        onRenameAttempt(
+                          trimmed,
+                          currentAttempt.attemptNumber,
+                          currentAttempt.sectionId
+                        );
+                      }
+                      setIsEditingTitle(false);
+                    }}
+                    className="flex flex-wrap items-center gap-2"
+                  >
+                    <input
+                      type="text"
+                      value={draftTitle}
+                      onChange={(e) => setDraftTitle(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Escape') setIsEditingTitle(false);
+                      }}
+                      autoFocus
+                      className="text-xl sm:text-2xl font-extrabold text-slate-900 bg-white px-3 py-1 rounded-xl border border-blue-500 focus:outline-none ring-2 ring-blue-500/20 min-w-[260px] flex-1 max-w-2xl"
+                    />
+                    <button
+                      type="submit"
+                      className="p-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white transition-colors cursor-pointer"
+                      title="Save title"
+                    >
+                      <Check className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setIsEditingTitle(false)}
+                      className="p-2 rounded-xl bg-white border border-slate-200 text-slate-500 hover:text-slate-800 hover:bg-slate-50 transition-colors cursor-pointer"
+                      title="Cancel"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </form>
+                ) : (
+                  <div className="flex items-start gap-2.5">
+                    <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight leading-tight">
+                      {resolvedAttemptTitle}
+                    </h1>
+                    {onRenameAttempt && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDraftTitle(resolvedAttemptTitle);
+                          setIsEditingTitle(true);
+                        }}
+                        className="mt-1 p-1.5 rounded-lg text-slate-400 hover:text-blue-600 hover:bg-blue-50 transition-colors shrink-0 cursor-pointer"
+                        title="Rename session"
+                        aria-label="Rename session"
+                      >
+                        <Pencil className="w-4 h-4" />
+                      </button>
+                    )}
+                  </div>
+                )}
+                <p className="text-xs sm:text-sm text-slate-500 font-medium mt-1">
                   {folder.title}
-                </h1>
-                <p className="text-xs sm:text-sm text-slate-500 font-medium mt-0.5">
-                  Interview completed successfully! Here is your detailed performance summary.
+                  {currentAttempt.role && currentAttempt.role !== folder.title
+                    ? ` · ${currentAttempt.role}`
+                    : ''}
+                  {' · '}Detailed interview performance summary
                 </p>
               </div>
             </div>
@@ -363,11 +406,10 @@ export function AttemptReviewView({
                   <button
                     key={att.attemptNumber || idx}
                     onClick={() => setSelectedAttemptIndex(idx)}
-                    className={`px-4 py-1.5 rounded-full text-xs font-bold transition-all cursor-pointer ${
-                      isActive
+                    className={`px-4 py-1.5 rounded-full text-xs font-bold transition-all cursor-pointer ${isActive
                         ? 'bg-blue-600 text-white shadow-xs ring-2 ring-blue-600/20'
                         : 'bg-white hover:bg-slate-50 text-slate-600 border border-slate-200/90 shadow-2xs'
-                    }`}
+                      }`}
                   >
                     Attempt {att.attemptNumber}
                   </button>
@@ -377,11 +419,13 @@ export function AttemptReviewView({
 
             {/* Date & Duration Info */}
             <div className="text-xs font-medium text-slate-500 flex items-center gap-2">
-              <span>{currentAttempt.date}</span>
+              <span title={formatExactDateTimeTooltip(currentAttempt.timestamp, currentAttempt.date)}>
+                {formatHistoryDateTime(currentAttempt.timestamp, currentAttempt.date)}
+              </span>
               <span>•</span>
               <span className="flex items-center gap-1">
                 <Clock className="w-3.5 h-3.5 text-slate-400" />
-                {currentAttempt.duration || '21 mins'}
+                {currentAttempt.duration || 'Not recorded'}
               </span>
             </div>
           </div>
@@ -598,11 +642,10 @@ export function AttemptReviewView({
               {currentAttempt.codeReview && (
                 <div className="flex items-center gap-2.5">
                   <span
-                    className={`px-3 py-1 rounded-full text-xs font-bold border ${
-                      currentAttempt.codeReview.verdict === 'Accepted'
+                    className={`px-3 py-1 rounded-full text-xs font-bold border ${currentAttempt.codeReview.verdict === 'Accepted'
                         ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
                         : 'bg-amber-50 text-amber-700 border-amber-200'
-                    }`}
+                      }`}
                   >
                     {currentAttempt.codeReview.verdict}
                   </span>
@@ -679,145 +722,145 @@ export function AttemptReviewView({
         {/* ── OBSERVABLE SPEECH & BEHAVIOURAL INDICATORS CARD ──────────────── */}
         {((currentAttempt.speechAnalytics && currentAttempt.speechAnalytics.totalWords > 0) ||
           (currentAttempt.visionAnalytics && currentAttempt.visionAnalytics.framesAnalyzed > 0)) && (
-          <div className="bg-white rounded-3xl p-6 sm:p-7 border border-slate-200/80 shadow-xs space-y-5">
-            <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-100">
-              <div className="flex items-center gap-3">
-                <div className="w-9 h-9 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center border border-indigo-100/80 shrink-0">
-                  <Activity className="w-4 h-4" />
-                </div>
-                <div>
-                  <h3 className="text-base font-bold text-slate-900">
-                    Observable Speech &amp; Behavioural Indicators
-                  </h3>
-                  <p className="text-xs text-slate-500">
-                    Measured telemetry during spoken responses — observable delivery metrics only, not clinical or psychological diagnoses.
-                  </p>
+            <div className="bg-white rounded-3xl p-6 sm:p-7 border border-slate-200/80 shadow-xs space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-100">
+                <div className="flex items-center gap-3">
+                  <div className="w-9 h-9 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center border border-indigo-100/80 shrink-0">
+                    <Activity className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <h3 className="text-base font-bold text-slate-900">
+                      Observable Speech &amp; Behavioural Indicators
+                    </h3>
+                    <p className="text-xs text-slate-500">
+                      Measured telemetry during spoken responses — observable delivery metrics only, not clinical or psychological diagnoses.
+                    </p>
+                  </div>
                 </div>
               </div>
-            </div>
 
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-              {currentAttempt.speechAnalytics && currentAttempt.speechAnalytics.totalWords > 0 && (
-                <div className="rounded-2xl bg-slate-50/80 border border-slate-200/80 p-5 space-y-4">
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <Mic className="w-4 h-4 text-blue-600" />
-                      <h4 className="text-sm font-bold text-slate-900">Speech Pattern &amp; Fluency</h4>
-                    </div>
-                    <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200">
-                      {currentAttempt.speechAnalytics.totalWords} words
-                    </span>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-3">
-                    <div className="bg-white rounded-xl p-3 border border-slate-200/80">
-                      <span className="text-[11px] font-semibold text-slate-500 block">Speaking Pace</span>
-                      <span className="text-lg font-extrabold text-slate-900">
-                        {currentAttempt.speechAnalytics.averageWpm} <span className="text-xs font-semibold text-slate-500">WPM</span>
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                {currentAttempt.speechAnalytics && currentAttempt.speechAnalytics.totalWords > 0 && (
+                  <div className="rounded-2xl bg-slate-50/80 border border-slate-200/80 p-5 space-y-4">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        <Mic className="w-4 h-4 text-blue-600" />
+                        <h4 className="text-sm font-bold text-slate-900">Speech Pattern &amp; Fluency</h4>
+                      </div>
+                      <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200">
+                        {currentAttempt.speechAnalytics.totalWords} words
                       </span>
                     </div>
-                    <div className="bg-white rounded-xl p-3 border border-slate-200/80">
-                      <span className="text-[11px] font-semibold text-slate-500 block">Fluency Score</span>
-                      <span className="text-lg font-extrabold text-emerald-600">
-                        {currentAttempt.speechAnalytics.fluencyScore}%
-                      </span>
-                    </div>
-                    <div className="bg-white rounded-xl p-3 border border-slate-200/80">
-                      <span className="text-[11px] font-semibold text-slate-500 block">Filler Words</span>
-                      <span className="text-lg font-extrabold text-slate-900">
-                        {currentAttempt.speechAnalytics.fillerCount}{' '}
-                        <span className="text-xs font-medium text-slate-500">
-                          ({currentAttempt.speechAnalytics.fillerRatePercent}%)
+
+                    <div className="grid grid-cols-2 gap-3">
+                      <div className="bg-white rounded-xl p-3 border border-slate-200/80">
+                        <span className="text-[11px] font-semibold text-slate-500 block">Speaking Pace</span>
+                        <span className="text-lg font-extrabold text-slate-900">
+                          {currentAttempt.speechAnalytics.averageWpm} <span className="text-xs font-semibold text-slate-500">WPM</span>
                         </span>
-                      </span>
-                    </div>
-                    <div className="bg-white rounded-xl p-3 border border-slate-200/80">
-                      <span className="text-[11px] font-semibold text-slate-500 block">Pauses (&ge;1.2s)</span>
-                      <span className="text-lg font-extrabold text-slate-900">
-                        {currentAttempt.speechAnalytics.pauseCount}{' '}
-                        <span className="text-xs font-medium text-slate-500">
-                          (max {currentAttempt.speechAnalytics.longestPauseSec}s)
+                      </div>
+                      <div className="bg-white rounded-xl p-3 border border-slate-200/80">
+                        <span className="text-[11px] font-semibold text-slate-500 block">Fluency Score</span>
+                        <span className="text-lg font-extrabold text-emerald-600">
+                          {currentAttempt.speechAnalytics.fluencyScore}%
                         </span>
-                      </span>
-                    </div>
-                  </div>
-
-                  {Object.keys(currentAttempt.speechAnalytics.fillerBreakdown || {}).length > 0 && (
-                    <div className="space-y-1.5">
-                      <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                        Observed Filler Frequency
-                      </span>
-                      <div className="flex flex-wrap gap-1.5">
-                        {(Object.entries(currentAttempt.speechAnalytics.fillerBreakdown || {}) as Array<[string, number]>)
-                          .sort((a, b) => Number(b[1]) - Number(a[1]))
-                          .map(([word, count]) => (
-                            <span
-                              key={word}
-                              className="px-2.5 py-1 rounded-full bg-white border border-amber-200 text-amber-800 text-xs font-semibold"
-                            >
-                              "{word}" ×{String(count)}
-                            </span>
-                          ))}
+                      </div>
+                      <div className="bg-white rounded-xl p-3 border border-slate-200/80">
+                        <span className="text-[11px] font-semibold text-slate-500 block">Filler Words</span>
+                        <span className="text-lg font-extrabold text-slate-900">
+                          {currentAttempt.speechAnalytics.fillerCount}{' '}
+                          <span className="text-xs font-medium text-slate-500">
+                            ({currentAttempt.speechAnalytics.fillerRatePercent}%)
+                          </span>
+                        </span>
+                      </div>
+                      <div className="bg-white rounded-xl p-3 border border-slate-200/80">
+                        <span className="text-[11px] font-semibold text-slate-500 block">Pauses (&ge;1.2s)</span>
+                        <span className="text-lg font-extrabold text-slate-900">
+                          {currentAttempt.speechAnalytics.pauseCount}{' '}
+                          <span className="text-xs font-medium text-slate-500">
+                            (max {currentAttempt.speechAnalytics.longestPauseSec}s)
+                          </span>
+                        </span>
                       </div>
                     </div>
-                  )}
-                </div>
-              )}
 
-              {currentAttempt.visionAnalytics && currentAttempt.visionAnalytics.framesAnalyzed > 0 && (
-                <div className="rounded-2xl bg-slate-50/80 border border-slate-200/80 p-5 space-y-4">
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <Eye className="w-4 h-4 text-emerald-600" />
-                      <h4 className="text-sm font-bold text-slate-900">Observed Vision &amp; Posture</h4>
-                    </div>
-                    <span className="text-xs font-semibold text-slate-500">
-                      {currentAttempt.visionAnalytics.framesAnalyzed} frames analyzed
-                    </span>
-                  </div>
-
-                  <div className="space-y-3">
-                    {[
-                      {
-                        label: 'Observed Confidence Index',
-                        value: currentAttempt.visionAnalytics.avgConfidence,
-                        barClass: 'bg-blue-600',
-                      },
-                      {
-                        label: 'Screen / Lens Eye Contact',
-                        value: currentAttempt.visionAnalytics.avgEyeContact,
-                        barClass: 'bg-emerald-500',
-                      },
-                      {
-                        label: 'Gaze & Head Focus',
-                        value: currentAttempt.visionAnalytics.avgFocus,
-                        barClass: 'bg-sky-500',
-                      },
-                      {
-                        label: 'Posture Stability',
-                        value: currentAttempt.visionAnalytics.avgPosture,
-                        barClass: 'bg-indigo-500',
-                      },
-                    ].map((metric) => (
-                      <div key={metric.label} className="space-y-1">
-                        <div className="flex items-center justify-between text-xs">
-                          <span className="font-semibold text-slate-700">{metric.label}</span>
-                          <span className="font-bold text-slate-900">{metric.value}%</span>
-                        </div>
-                        <div className="w-full h-2 rounded-full bg-slate-200 overflow-hidden">
-                          <div
-                            className={`h-2 rounded-full ${metric.barClass}`}
-                            style={{ width: `${Math.min(100, Math.max(0, metric.value))}%` }}
-                          />
+                    {Object.keys(currentAttempt.speechAnalytics.fillerBreakdown || {}).length > 0 && (
+                      <div className="space-y-1.5">
+                        <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                          Observed Filler Frequency
+                        </span>
+                        <div className="flex flex-wrap gap-1.5">
+                          {(Object.entries(currentAttempt.speechAnalytics.fillerBreakdown || {}) as Array<[string, number]>)
+                            .sort((a, b) => Number(b[1]) - Number(a[1]))
+                            .map(([word, count]) => (
+                              <span
+                                key={word}
+                                className="px-2.5 py-1 rounded-full bg-white border border-amber-200 text-amber-800 text-xs font-semibold"
+                              >
+                                "{word}" ×{String(count)}
+                              </span>
+                            ))}
                         </div>
                       </div>
-                    ))}
+                    )}
                   </div>
-                </div>
-              )}
+                )}
+
+                {currentAttempt.visionAnalytics && currentAttempt.visionAnalytics.framesAnalyzed > 0 && (
+                  <div className="rounded-2xl bg-slate-50/80 border border-slate-200/80 p-5 space-y-4">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        <Eye className="w-4 h-4 text-emerald-600" />
+                        <h4 className="text-sm font-bold text-slate-900">Observed Vision &amp; Posture</h4>
+                      </div>
+                      <span className="text-xs font-semibold text-slate-500">
+                        {currentAttempt.visionAnalytics.framesAnalyzed} frames analyzed
+                      </span>
+                    </div>
+
+                    <div className="space-y-3">
+                      {[
+                        {
+                          label: 'Observed Confidence Index',
+                          value: currentAttempt.visionAnalytics.avgConfidence,
+                          barClass: 'bg-blue-600',
+                        },
+                        {
+                          label: 'Screen / Lens Eye Contact',
+                          value: currentAttempt.visionAnalytics.avgEyeContact,
+                          barClass: 'bg-emerald-500',
+                        },
+                        {
+                          label: 'Gaze & Head Focus',
+                          value: currentAttempt.visionAnalytics.avgFocus,
+                          barClass: 'bg-sky-500',
+                        },
+                        {
+                          label: 'Posture Stability',
+                          value: currentAttempt.visionAnalytics.avgPosture,
+                          barClass: 'bg-indigo-500',
+                        },
+                      ].map((metric) => (
+                        <div key={metric.label} className="space-y-1">
+                          <div className="flex items-center justify-between text-xs">
+                            <span className="font-semibold text-slate-700">{metric.label}</span>
+                            <span className="font-bold text-slate-900">{metric.value}%</span>
+                          </div>
+                          <div className="w-full h-2 rounded-full bg-slate-200 overflow-hidden">
+                            <div
+                              className={`h-2 rounded-full ${metric.barClass}`}
+                              style={{ width: `${Math.min(100, Math.max(0, metric.value))}%` }}
+                            />
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
             </div>
-          </div>
-        )}
+          )}
 
         {/* ── BOTTOM SECTION: TABS & QUESTION ACCORDION + SIDE PANEL ──────── */}
         <div className="space-y-4">
@@ -837,11 +880,10 @@ export function AttemptReviewView({
                 <button
                   key={tab.id}
                   onClick={() => setActiveTab(tab.id as ReviewTab)}
-                  className={`flex items-center gap-2 py-3 px-2 sm:px-3 text-xs sm:text-sm font-bold whitespace-nowrap transition-all border-b-2 cursor-pointer ${
-                    isActive
+                  className={`flex items-center gap-2 py-3 px-2 sm:px-3 text-xs sm:text-sm font-bold whitespace-nowrap transition-all border-b-2 cursor-pointer ${isActive
                       ? 'border-blue-600 text-blue-600'
                       : 'border-transparent text-slate-500 hover:text-slate-800 hover:border-slate-300'
-                  }`}
+                    }`}
                 >
                   <Icon className="w-4 h-4" />
                   <span>{tab.label}</span>
@@ -891,7 +933,8 @@ export function AttemptReviewView({
                   </div>
 
                   {/* Accordion Questions List */}
-                  <div className="space-y-3">
+                  {displayQuestions.length > 0 ? (
+                    <div className="space-y-3">
                     {displayQuestions.map((q, idx) => {
                       const isExpanded = expandedQuestionIds.has(q.id);
                       const qScore = q.score !== undefined ? q.score : overallScore >= 90 ? 9 : 8;
@@ -920,7 +963,7 @@ export function AttemptReviewView({
                                   {q.question}
                                 </h4>
                                 <p className="text-xs text-slate-500 font-normal mt-0.5 leading-relaxed">
-                                  {q.shortFeedback || q.feedback || 'Good explanation with relevant points.'}
+                                  {q.shortFeedback || q.feedback || 'Recorded response'}
                                 </p>
                               </div>
                             </div>
@@ -928,11 +971,10 @@ export function AttemptReviewView({
                             {/* Score Pill & Chevron */}
                             <div className="flex items-center gap-2.5 shrink-0">
                               <span
-                                className={`px-2.5 py-1 rounded-full text-xs font-bold border ${
-                                  isTopScore
+                                className={`px-2.5 py-1 rounded-full text-xs font-bold border ${isTopScore
                                     ? 'bg-emerald-50 text-emerald-700 border-emerald-200/80'
                                     : 'bg-amber-50 text-amber-700 border-amber-200/80'
-                                }`}
+                                  }`}
                               >
                                 {scoreOutOfTen} / 10
                               </span>
@@ -943,9 +985,8 @@ export function AttemptReviewView({
                                 className="p-1 rounded-lg text-slate-400 hover:text-slate-600 transition-transform"
                               >
                                 <ChevronDown
-                                  className={`w-4 h-4 transition-transform duration-200 ${
-                                    isExpanded ? 'rotate-180' : ''
-                                  }`}
+                                  className={`w-4 h-4 transition-transform duration-200 ${isExpanded ? 'rotate-180' : ''
+                                    }`}
                                 />
                               </button>
                             </div>
@@ -1027,7 +1068,15 @@ export function AttemptReviewView({
                         </div>
                       );
                     })}
-                  </div>
+                    </div>
+                  ) : (
+                    <div className="p-6 rounded-2xl bg-slate-50 border border-slate-200 text-center space-y-1.5">
+                      <p className="text-sm font-bold text-slate-800">No question-answer responses recorded</p>
+                      <p className="text-xs text-slate-500">
+                        This session ended before spoken or coded round responses were saved.
+                      </p>
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -1040,63 +1089,72 @@ export function AttemptReviewView({
                     </div>
                     <div>
                       <h3 className="text-base font-bold text-slate-900">
-                        Question Analysis & Benchmarking
+                        Question Breakdown &amp; Response Telemetry
                       </h3>
                       <p className="text-xs text-slate-500">
-                        Metrics comparing your answers to top 10% candidate submissions.
+                        Measured length, score, and evaluator notes recorded per prompt.
                       </p>
                     </div>
                   </div>
 
-                  <div className="space-y-4">
-                    {displayQuestions.map((q, idx) => {
-                      const qScore = q.score !== undefined ? q.score : 9;
-                      const scoreOutOfTen = qScore <= 10 ? qScore : Math.round(qScore / 10);
+                  {displayQuestions.length > 0 ? (
+                    <div className="space-y-4">
+                      {displayQuestions.map((q, idx) => {
+                        const qScore = q.score !== undefined ? q.score : overallScore;
+                        const scoreOutOfTen = qScore <= 10 ? qScore : Math.round(qScore / 10);
+                        const wordCount = (q.response || '').trim()
+                          ? (q.response || '').trim().split(/\s+/).length
+                          : 0;
 
-                      return (
-                        <div
-                          key={q.id || idx}
-                          className="bg-slate-50/70 rounded-2xl p-4 border border-slate-200/70 space-y-3"
-                        >
-                          <div className="flex items-center justify-between">
-                            <span className="text-xs font-bold text-slate-800">
-                              Q{idx + 1}: {q.question}
-                            </span>
-                            <span className="text-xs font-bold text-blue-600 bg-blue-50 px-2 py-0.5 rounded-md border border-blue-100">
-                              {scoreOutOfTen}/10 Rating
-                            </span>
-                          </div>
+                        return (
+                          <div
+                            key={q.id || idx}
+                            className="bg-slate-50/70 rounded-2xl p-4 border border-slate-200/70 space-y-3"
+                          >
+                            <div className="flex items-start justify-between gap-3">
+                              <span className="text-xs font-bold text-slate-800">
+                                Q{idx + 1}: {q.question}
+                              </span>
+                              <span className="text-xs font-bold text-blue-600 bg-blue-50 px-2 py-0.5 rounded-md border border-blue-100 shrink-0">
+                                {scoreOutOfTen}/10
+                              </span>
+                            </div>
 
-                          <div className="grid grid-cols-3 gap-3 text-center">
-                            <div className="bg-white rounded-xl p-2.5 border border-slate-200/80">
-                              <span className="text-[10px] text-slate-400 font-semibold block uppercase">
-                                Technical Depth
-                              </span>
-                              <span className="text-sm font-extrabold text-slate-800">
-                                {Math.min(100, Math.round((scoreOutOfTen / 10) * 94))}%
-                              </span>
-                            </div>
-                            <div className="bg-white rounded-xl p-2.5 border border-slate-200/80">
-                              <span className="text-[10px] text-slate-400 font-semibold block uppercase">
-                                Clarity & Pace
-                              </span>
-                              <span className="text-sm font-extrabold text-slate-800">
-                                {Math.min(100, Math.round((scoreOutOfTen / 10) * 92))}%
-                              </span>
-                            </div>
-                            <div className="bg-white rounded-xl p-2.5 border border-slate-200/80">
-                              <span className="text-[10px] text-slate-400 font-semibold block uppercase">
-                                STAR Adherence
-                              </span>
-                              <span className="text-sm font-extrabold text-slate-800">
-                                {Math.min(100, Math.round((scoreOutOfTen / 10) * 88))}%
-                              </span>
+                            <div className="grid grid-cols-3 gap-3 text-center">
+                              <div className="bg-white rounded-xl p-2.5 border border-slate-200/80">
+                                <span className="text-[10px] text-slate-400 font-semibold block uppercase">
+                                  Response Length
+                                </span>
+                                <span className="text-sm font-extrabold text-slate-800">
+                                  {wordCount} words
+                                </span>
+                              </div>
+                              <div className="bg-white rounded-xl p-2.5 border border-slate-200/80">
+                                <span className="text-[10px] text-slate-400 font-semibold block uppercase">
+                                  Time Spent
+                                </span>
+                                <span className="text-sm font-extrabold text-slate-800">
+                                  {q.timeSpent || '—'}
+                                </span>
+                              </div>
+                              <div className="bg-white rounded-xl p-2.5 border border-slate-200/80">
+                                <span className="text-[10px] text-slate-400 font-semibold block uppercase">
+                                  Topic Category
+                                </span>
+                                <span className="text-xs font-extrabold text-slate-800 truncate block px-1">
+                                  {q.category || 'Technical'}
+                                </span>
+                              </div>
                             </div>
                           </div>
-                        </div>
-                      );
-                    })}
-                  </div>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <div className="p-6 rounded-2xl bg-slate-50 border border-slate-200 text-center text-xs text-slate-500">
+                      Complete spoken interview rounds to inspect per-question telemetry here.
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -1186,32 +1244,58 @@ export function AttemptReviewView({
                         Personalized AI Recommendations
                       </h3>
                       <p className="text-xs text-slate-500">
-                        Tailored next steps curated by InterTrain AI to accelerate your prep.
+                        Tailored next steps derived from this session&apos;s evaluation, coding output, and delivery telemetry.
                       </p>
                     </div>
                   </div>
 
                   <div className="space-y-3">
-                    <div className="bg-slate-50 rounded-2xl p-4 border border-slate-200/80 flex items-start gap-3">
-                      <Layers className="w-5 h-5 text-blue-600 shrink-0 mt-0.5" />
-                      <div>
-                        <h4 className="text-xs font-bold text-slate-900">
-                          Recommended Practice Track
-                        </h4>
-                        <p className="text-[11px] text-slate-600 mt-0.5">
-                          Try the <strong>Distributed Systems & SRE Practice Track</strong> to strengthen consensus algorithms and high-availability trade-offs.
-                        </p>
+                    {areasToImproveList.map((tip, idx) => (
+                      <div key={`tip-${idx}`} className="bg-slate-50 rounded-2xl p-4 border border-slate-200/80 flex items-start gap-3">
+                        <Layers className="w-5 h-5 text-blue-600 shrink-0 mt-0.5" />
+                        <div>
+                          <h4 className="text-xs font-bold text-slate-900">Action Item #{idx + 1}</h4>
+                          <p className="text-[11px] text-slate-600 mt-0.5 leading-relaxed">{tip}</p>
+                        </div>
                       </div>
-                    </div>
+                    ))}
+
+                    {currentAttempt.speechAnalytics && currentAttempt.speechAnalytics.totalWords > 0 && (
+                      <div className="bg-blue-50/50 rounded-2xl p-4 border border-blue-100 flex items-start gap-3">
+                        <Mic className="w-5 h-5 text-blue-600 shrink-0 mt-0.5" />
+                        <div>
+                          <h4 className="text-xs font-bold text-slate-900">Spoken Delivery Telemetry Tip</h4>
+                          <p className="text-[11px] text-slate-600 mt-0.5 leading-relaxed">
+                            {currentAttempt.speechAnalytics.fillerCount > 3
+                              ? `Detected ${currentAttempt.speechAnalytics.fillerCount} filler words (${currentAttempt.speechAnalytics.fillerRatePercent}% of speech). Pause silently for a beat before answering complex trade-off questions.`
+                              : currentAttempt.speechAnalytics.averageWpm > 165
+                              ? `Your speaking pace averaged ${currentAttempt.speechAnalytics.averageWpm} WPM. Slow slightly around architectural metrics for clearer emphasis.`
+                              : `Smooth delivery at ${currentAttempt.speechAnalytics.averageWpm} WPM with ${currentAttempt.speechAnalytics.fluencyScore}% fluency score.`}
+                          </p>
+                        </div>
+                      </div>
+                    )}
+
+                    {currentAttempt.visionAnalytics && currentAttempt.visionAnalytics.framesAnalyzed > 0 && (
+                      <div className="bg-emerald-50/50 rounded-2xl p-4 border border-emerald-100 flex items-start gap-3">
+                        <Eye className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
+                        <div>
+                          <h4 className="text-xs font-bold text-slate-900">Visual Presence Note</h4>
+                          <p className="text-[11px] text-slate-600 mt-0.5 leading-relaxed">
+                            {currentAttempt.visionAnalytics.avgEyeContact < 65
+                              ? `Observed screen/lens eye contact averaged ${currentAttempt.visionAnalytics.avgEyeContact}%. Keep your camera positioned near eye level while thinking through answers.`
+                              : `Maintained ${currentAttempt.visionAnalytics.avgEyeContact}% observed lens alignment and ${currentAttempt.visionAnalytics.avgPosture}% posture stability across ${currentAttempt.visionAnalytics.framesAnalyzed} analyzed frames.`}
+                          </p>
+                        </div>
+                      </div>
+                    )}
 
                     <div className="bg-slate-50 rounded-2xl p-4 border border-slate-200/80 flex items-start gap-3">
                       <Flame className="w-5 h-5 text-orange-500 shrink-0 mt-0.5" />
                       <div>
-                        <h4 className="text-xs font-bold text-slate-900">
-                          Targeted Drill: The STAR Framework
-                        </h4>
-                        <p className="text-[11px] text-slate-600 mt-0.5">
-                          Ensure 70% of your response time is devoted to the <em>Action</em> step and concrete metrics in the <em>Result</em> step.
+                        <h4 className="text-xs font-bold text-slate-900">Recommended Next Step</h4>
+                        <p className="text-[11px] text-slate-600 mt-0.5 leading-relaxed">
+                          Retake <strong>{folder.title}</strong> to measure progress on these areas, or switch tracks to broaden scenario coverage.
                         </p>
                       </div>
                     </div>

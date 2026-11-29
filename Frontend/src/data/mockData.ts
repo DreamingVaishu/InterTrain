@@ -12,7 +12,7 @@ export const INITIAL_FOLDERS: HistoryFolder[] = [
         date: '2 Oct 2026',
         duration: '21 mins',
         role: 'DevOps & Site Reliability Engineer',
-        title: 'DevOps & Site Reliability',
+        title: 'DevOps & SRE: CI/CD Pipelines, Containers & High Availability',
         cheerQuote: 'Strong technical agility demonstrated! Keep practicing to reach the next level!',
         finalSummary: 'You demonstrated strong understanding of DevOps concepts, with clear explanations on CI/CD, containerization, and system reliability. Your problem-solving approach and real-world examples were impressive.',
         strengths: [
@@ -107,7 +107,7 @@ export const INITIAL_FOLDERS: HistoryFolder[] = [
         date: '30 Sep 2026',
         duration: '18 mins',
         role: 'DevOps & Site Reliability Engineer',
-        title: 'DevOps & Site Reliability',
+        title: 'Kubernetes Zero-Downtime Rollouts & Terraform Infrastructure State',
         cheerQuote: 'Great improvement on architectural trade-offs! Keep refining your system design answers.',
         finalSummary: 'Solid understanding of cloud infrastructure, Kubernetes pods, and monitoring workflows.',
         strengths: [
@@ -157,7 +157,7 @@ export const INITIAL_FOLDERS: HistoryFolder[] = [
         date: '28 Sep 2026',
         duration: '24 mins',
         role: 'DevOps & Site Reliability Engineer',
-        title: 'DevOps & Site Reliability',
+        title: 'Docker Multi-Stage Image Optimization & Linux Fundamentals',
         cheerQuote: 'Solid technical foundation! Work on verbal conciseness and STAR pacing.',
         finalSummary: 'Good technical clarity on Linux fundamentals and Docker container build optimization.',
         strengths: ['Docker multi-stage builds', 'Basic network troubleshooting'],
@@ -187,7 +187,7 @@ export const INITIAL_FOLDERS: HistoryFolder[] = [
         date: '25 Sep 2026',
         duration: '20 mins',
         role: 'DevOps Engineer',
-        title: 'DevOps & Site Reliability',
+        title: 'GitOps Secrets Management with HashiCorp Vault & SealedSecrets',
         cheerQuote: 'Good step forward! Keep practicing your answers aloud.',
         finalSummary: 'Clear improvement in vocabulary, understanding of GitOps, and secrets management.',
         strengths: ['GitOps basics', 'HashiCorp Vault familiarity'],
@@ -217,7 +217,7 @@ export const INITIAL_FOLDERS: HistoryFolder[] = [
         date: '20 Sep 2026',
         duration: '18 mins',
         role: 'DevOps & Site Reliability Engineer',
-        title: 'DevOps & Site Reliability',
+        title: 'DevOps Foundations: Linux Servers & Cloud Environment Basics',
         cheerQuote: 'Great first attempt! Review the question feedback to build your technical depth.',
         finalSummary: 'Initial baseline attempt. Shows curiosity but answers need more technical depth and structured framing.',
         strengths: ['Willingness to learn', 'Basic familiarity with cloud'],
@@ -255,7 +255,7 @@ export const INITIAL_FOLDERS: HistoryFolder[] = [
         date: '22 Sep 2026',
         duration: '18 mins',
         role: 'Data Manager & Analytics',
-        title: 'Data Manager & Analytics',
+        title: 'Real-Time Stream Quality, Great Expectations & Airflow Lineage',
         finalSummary: 'Solid data architecture understanding with good emphasis on automated validation.',
         tips: [
           'Discuss cost optimization strategies for large scale partition tables.',
@@ -283,7 +283,7 @@ export const INITIAL_FOLDERS: HistoryFolder[] = [
         date: '16 Sep 2026',
         duration: '16 mins',
         role: 'Data Manager & Analytics',
-        title: 'Data Manager & Analytics',
+        title: 'Distributed Analytics ETL Architecture & Schema Transformations',
         finalSummary: 'Initial data architecture exploration.',
         tips: ['Structure responses around pipeline throughput and latency.'],
         metrics: {
@@ -315,7 +315,7 @@ export const INITIAL_FOLDERS: HistoryFolder[] = [
         date: '24 Sep 2026',
         duration: '25 mins',
         role: 'Senior Backend Engineer',
-        title: 'Backend',
+        title: 'High-Throughput Cache Stampede Mitigation & XFetch Locking',
         finalSummary: 'Excellent technical depth and architectural reasoning demonstrated throughout the interview.',
         tips: ['Include database connection pool tuning nuances when scaling write replicas.'],
         metrics: {
@@ -340,7 +340,7 @@ export const INITIAL_FOLDERS: HistoryFolder[] = [
         date: '12 Sep 2026',
         duration: '20 mins',
         role: 'Backend Engineer',
-        title: 'Backend',
+        title: 'RESTful API Versioning, Status Codes & Idempotency Keys',
         finalSummary: 'Foundational backend API knowledge.',
         tips: ['Deepen understanding of asynchronous queues and concurrency models.'],
         metrics: {
@@ -372,7 +372,7 @@ export const INITIAL_FOLDERS: HistoryFolder[] = [
         date: '14 Sep 2026',
         duration: '18 mins',
         role: 'UI/UX Designer',
-        title: 'UI/UX',
+        title: 'Accessible Design Tokens & WCAG AA Interface Balance',
         finalSummary: 'Strong user empathy and design system token comprehension.',
         tips: ['Elaborate on quantitative user testing metrics.'],
         metrics: {
@@ -397,7 +397,7 @@ export const INITIAL_FOLDERS: HistoryFolder[] = [
         date: '8 Sep 2026',
         duration: '15 mins',
         role: 'Senior Product Designer',
-        title: 'UI/UX',
+        title: 'Atomic Design Hierarchy: Atoms, Molecules & Component Systems',
         finalSummary: 'Initial design review.',
         tips: ['Practice explaining component variant props in design tokens.'],
         metrics: {

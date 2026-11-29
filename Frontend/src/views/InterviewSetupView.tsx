@@ -256,14 +256,17 @@ export function InterviewSetupView({
     setIsMicOn(!isMicOn);
   };
 
-  // Play pleasant speaker test tone
-  const handleTestSpeaker = () => {
+  // Play pleasant speaker test tone on the selected output device when supported
+  const handleTestSpeaker = async () => {
     if (isPlayingAudioTest) return;
     setIsPlayingAudioTest(true);
 
     try {
       const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
-      const ctx = new AudioCtx();
+      const ctx = new AudioCtx() as AudioContext & { setSinkId?: (id: string) => Promise<void> };
+      if (selectedAudioOutputId && typeof ctx.setSinkId === 'function') {
+        await ctx.setSinkId(selectedAudioOutputId).catch(() => {});
+      }
 
       // Dual harmonic chime (C5 523.25Hz -> G5 783.99Hz)
       const osc1 = ctx.createOscillator();
@@ -288,6 +291,10 @@ export function InterviewSetupView({
       osc2.start();
       osc1.stop(ctx.currentTime + 0.65);
       osc2.stop(ctx.currentTime + 0.65);
+
+      window.setTimeout(() => {
+        void ctx.close().catch(() => {});
+      }, 750);
     } catch (e) {
       console.warn('Audio test chime failed:', e);
     }
@@ -304,6 +311,9 @@ export function InterviewSetupView({
     onJoinInterview({
       isCameraEnabled: isCameraOn && hasCameraPermission,
       isMicEnabled: isMicOn && hasMicPermission,
+      videoDeviceId: selectedVideoId || undefined,
+      audioInputDeviceId: selectedAudioInputId || undefined,
+      audioOutputDeviceId: selectedAudioOutputId || undefined,
     });
   };
 

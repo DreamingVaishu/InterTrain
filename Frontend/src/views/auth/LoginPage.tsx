@@ -33,6 +33,7 @@ export default function LoginPage({ onLogin, initialMode = 'signin' }: LoginPage
   const [password, setPassword] = useState('');
   const [name, setName] = useState('');
   const [mounted, setMounted] = useState(false);
+  const [showForgotHelp, setShowForgotHelp] = useState(false);
 
   useEffect(() => {
     setMounted(true);
@@ -386,12 +387,36 @@ export default function LoginPage({ onLogin, initialMode = 'signin' }: LoginPage
 
                     <button
                       type="button"
-                      onClick={() => {}}
+                      onClick={() => setShowForgotHelp((prev) => !prev)}
                       className="text-xs font-semibold text-[#1D68FE] hover:underline cursor-pointer"
                     >
                       Forgot password?
                     </button>
                   </div>
+
+                  {showForgotHelp && (
+                    <div className="p-3 rounded-xl bg-blue-50/90 border border-blue-200 text-[11px] text-blue-900 leading-relaxed flex items-start justify-between gap-2">
+                      <span>
+                        Accounts are currently stored locally in your browser. Enter any email/password or click{' '}
+                        <button
+                          type="button"
+                          onClick={handleGuestLogin}
+                          className="font-bold underline cursor-pointer text-blue-700"
+                        >
+                          Instant Access
+                        </button>{' '}
+                        below to enter immediately.
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setShowForgotHelp(false)}
+                        className="text-blue-500 hover:text-blue-800 font-bold shrink-0 cursor-pointer"
+                        aria-label="Dismiss password recovery hint"
+                      >
+                        ✕
+                      </button>
+                    </div>
+                  )}
 
                   {/* Submit Primary Button */}
                   <button

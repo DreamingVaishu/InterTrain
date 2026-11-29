@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   TrendingUp,
   Award,
@@ -20,6 +20,8 @@ import {
 } from 'lucide-react';
 import { HistoryFolder } from '../types';
 import { RobotAssistant } from '../components/RobotAssistant';
+import { formatHistoryDateTime, parseHistoryTimestamp } from '../utils/historyTime';
+import { listLiveInterviewSessions, type BackendSessionSummary } from '../services/liveInterview';
 
 interface AnalyticsViewProps {
   folders: HistoryFolder[];
@@ -51,23 +53,42 @@ export function AnalyticsView({
   onViewHistory,
 }: AnalyticsViewProps) {
   const [selectedMetric, setSelectedMetric] = useState<MetricType>('overallScore');
-  const [selectedTimeRange, setSelectedTimeRange] = useState<TimeRange>('4weeks');
+  const [selectedTimeRange, setSelectedTimeRange] = useState<TimeRange>('all');
   const [isTimeDropdownOpen, setIsTimeDropdownOpen] = useState(false);
   const [hoveredPointIndex, setHoveredPointIndex] = useState<number | null>(null);
+  const [backendSessions, setBackendSessions] = useState<BackendSessionSummary[]>([]);
 
-  // 1. Gather all chronological sessions across all folders
+  useEffect(() => {
+    let active = true;
+    listLiveInterviewSessions()
+      .then((data) => {
+        if (active && Array.isArray(data)) {
+          setBackendSessions(data);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [folders]);
+
+  // 1. Gather all chronological sessions across local folders & backend disk sessions
   const allSessions: FlattenedSession[] = useMemo(() => {
     const list: FlattenedSession[] = [];
+    const seenSectionIds = new Set<string>();
 
     folders.forEach((folder) => {
       folder.attempts.forEach((attempt) => {
+        if (attempt.sectionId) {
+          seenSectionIds.add(attempt.sectionId);
+        }
         list.push({
           folderId: folder.id,
-          folderTitle: attempt.role || folder.title,
+          folderTitle: attempt.title || attempt.role || folder.title,
           attemptNumber: attempt.attemptNumber,
-          date: attempt.date,
-          timestamp: attempt.timestamp,
-          duration: attempt.duration || '20 mins',
+          date: formatHistoryDateTime(attempt.timestamp, attempt.date),
+          timestamp: parseHistoryTimestamp(attempt),
+          duration: attempt.duration || '—',
           overallScore: attempt.metrics?.overallScore ?? 0,
           technicalAccuracy: attempt.metrics?.technicalAccuracy ?? 0,
           confidence: attempt.metrics?.confidence ?? 0,
@@ -76,46 +97,49 @@ export function AnalyticsView({
       });
     });
 
-    // Fallback chronological order for seed dates without timestamps
-    const dateScores: Record<string, number> = {
-      '8 Sep 2026': 1,
-      '12 Sep 2026': 2,
-      '14 Sep 2026': 3,
-      '16 Sep 2026': 4,
-      '20 Sep 2026': 5,
-      '22 Sep 2026': 6,
-      '24 Sep 2026': 7,
-      '25 Sep 2026': 8,
-      '28 Sep 2026': 9,
-      '30 Sep 2026': 10,
-      '2 Oct 2026': 11,
-      'Today': 12,
-    };
-
-    return list.sort((a, b) => {
-      if (typeof a.timestamp === 'number' && typeof b.timestamp === 'number') {
-        return a.timestamp - b.timestamp;
-      }
-      if (typeof a.timestamp === 'number') return 1;
-      if (typeof b.timestamp === 'number') return -1;
-      const valA = dateScores[a.date] ?? 5;
-      const valB = dateScores[b.date] ?? 5;
-      return valA - valB;
+    backendSessions.forEach((sess) => {
+      if (!sess.section_id || seenSectionIds.has(sess.section_id)) return;
+      const subj = sess.subject || 'Technical Interview';
+      const folderId = subj.toLowerCase().includes('devops')
+        ? 'devops'
+        : subj.toLowerCase().includes('backend')
+        ? 'backend'
+        : subj.toLowerCase().includes('data')
+        ? 'data-manager'
+        : subj.toLowerCase().includes('ai')
+        ? 'ai-ml'
+        : 'ui-ux';
+      const rawIso = sess.completed_at || sess.started_at;
+      const ts = parseHistoryTimestamp(rawIso);
+      const score = typeof sess.overall_score === 'number' ? sess.overall_score : 0;
+      list.push({
+        folderId,
+        folderTitle: sess.session_title || subj,
+        attemptNumber: 1,
+        date: formatHistoryDateTime(ts || rawIso),
+        timestamp: ts,
+        duration: typeof sess.duration_seconds === 'number' ? `${sess.duration_seconds}s` : '—',
+        overallScore: score,
+        technicalAccuracy: score,
+        confidence: score,
+        conciseness: score,
+      });
     });
-  }, [folders]);
 
-  // 2. Filter sessions according to selected time range
+    return list.sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0));
+  }, [folders, backendSessions]);
+
+  // 2. Filter sessions according to real elapsed calendar window
   const filteredSessions = useMemo(() => {
-    if (selectedTimeRange === '7days') {
-      return allSessions.slice(-4);
-    }
-    if (selectedTimeRange === '4weeks') {
-      return allSessions.slice(-7);
-    }
-    if (selectedTimeRange === '3months') {
-      return allSessions.slice(-10);
-    }
-    return allSessions;
+    if (selectedTimeRange === 'all') return allSessions;
+    const daysMap: Record<Exclude<TimeRange, 'all'>, number> = {
+      '7days': 7,
+      '4weeks': 28,
+      '3months': 90,
+    };
+    const cutoffMs = Date.now() - daysMap[selectedTimeRange] * 86_400_000;
+    const withinRange = allSessions.filter((s) => (s.timestamp || 0) >= cutoffMs);
+    return withinRange.length > 0 ? withinRange : allSessions.slice(-4);
   }, [allSessions, selectedTimeRange]);
 
   // 3. Compute High-Level Metrics
@@ -159,22 +183,27 @@ export function AnalyticsView({
     ? 0
     : Math.min(99, Math.max(0, Math.round(avgConfidence * 0.6 + avgConciseness * 0.4 - 3)));
 
-  // Sessions from last 7 days (approximate — based on date strings containing "Today" or recent markers)
+  // Sessions from the last 7 days based on parsed timestamp
   const sessionsThisWeek = useMemo(() => {
-    const recentMarkers = ['Today', 'Yesterday', '1 day ago', '2 days ago', '3 days ago', '4 days ago', '5 days ago', '6 days ago'];
-    return allSessions.filter((s) =>
-      recentMarkers.some((m) => s.date.toLowerCase().includes(m.toLowerCase()))
-    ).length;
+    const sevenDaysAgo = Date.now() - 7 * 86_400_000;
+    const recentMarkers = ['today', 'yesterday', '1 day ago', '2 days ago', '3 days ago', '4 days ago', '5 days ago', '6 days ago'];
+    return allSessions.filter((s) => {
+      if (typeof s.timestamp === 'number' && s.timestamp > 0) {
+        return s.timestamp >= sevenDaysAgo;
+      }
+      return recentMarkers.some((m) => s.date.toLowerCase().includes(m));
+    }).length;
   }, [allSessions]);
 
   // Determine Strongest Domain
   const strongestDomain = useMemo(() => {
     let topScore = -1;
-    let topName = 'Backend';
+    let topName = '—';
     folders.forEach((f) => {
+      if (!f.attempts.length) return;
       const avg =
         f.attempts.reduce((acc, a) => acc + a.metrics.overallScore, 0) /
-        (f.attempts.length || 1);
+        f.attempts.length;
       if (avg > topScore) {
         topScore = avg;
         topName = f.title.split('&')[0].trim();
@@ -192,7 +221,7 @@ export function AnalyticsView({
           ? Math.round(
               attempts.reduce((acc, a) => acc + a.metrics.overallScore, 0) / attempts.length
             )
-          : 80;
+          : 0;
 
       let icon = Boxes;
       const id = folder.id.toLowerCase();
@@ -240,11 +269,14 @@ export function AnalyticsView({
       // Y: 100 is at padY, 0 is at chartH - padY
       const x = padX + idx * stepX;
       const y = padY + ((100 - val) / 100) * (chartH - padY * 2);
+      const compactDate = s.date.includes(',')
+        ? s.date.split(',')[0].trim()
+        : s.date.replace(/\s*20\d{2}/, '').trim();
       return {
         x,
         y,
         val,
-        date: s.date.replace(' 2026', ''),
+        date: compactDate,
         fullDate: s.date,
         session: s,
       };

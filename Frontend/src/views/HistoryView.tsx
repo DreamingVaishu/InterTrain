@@ -1,8 +1,9 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   History,
   Search,
   Calendar,
+  Clock,
   ArrowRight,
   Filter,
   Pencil,
@@ -10,28 +11,51 @@ import {
   X,
 } from 'lucide-react';
 import { HistoryFolder, AttemptReview } from '../types';
+import {
+  listLiveInterviewSessions,
+  type BackendSessionSummary,
+} from '../services/liveInterview';
+import {
+  generateAutoHistoryTitle,
+  getCustomHistoryTitlesMap,
+  isGenericHistoryTitle,
+  resolveAttemptTitle,
+} from '../utils/historyTitle';
+import {
+  computeDurationSeconds,
+  formatElapsedDuration,
+  formatExactDateTimeTooltip,
+  formatHistoryDateTime,
+  parseHistoryTimestamp,
+} from '../utils/historyTime';
 
 interface HistoryViewProps {
   folders: HistoryFolder[];
   onSelectFolder: (folderId: string, attemptNumber?: number, historyId?: string) => void;
+  onSelectBackendSession?: (sectionId: string, historyId: string) => void;
   onStartPractice: () => void;
   onRenameHistoryItem?: (
     id: string,
     newTitle: string,
     folderId?: string,
-    attemptNumber?: number
+    attemptNumber?: number,
+    sectionId?: string
   ) => void;
 }
 
 interface FlattenedAttempt {
+  historyId: string;
   folderId: string;
   folderTitle: string;
+  backendSectionId?: string;
+  displayTitle: string;
   attempt: AttemptReview;
 }
 
 export function HistoryView({
   folders,
   onSelectFolder,
+  onSelectBackendSession,
   onStartPractice,
   onRenameHistoryItem,
 }: HistoryViewProps) {
@@ -39,35 +63,134 @@ export function HistoryView({
   const [selectedFilter, setSelectedFilter] = useState<string>('all');
   const [editingKey, setEditingKey] = useState<string | null>(null);
   const [editTitle, setEditTitle] = useState('');
+  const [backendSessions, setBackendSessions] = useState<BackendSessionSummary[]>([]);
+  const [customTitlesVersion, setCustomTitlesVersion] = useState(0);
 
-  // Gather all attempts across all folders
+  useEffect(() => {
+    let active = true;
+    listLiveInterviewSessions()
+      .then((data) => {
+        if (active && Array.isArray(data)) {
+          setBackendSessions(data);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [folders]);
+
+  useEffect(() => {
+    const onRenamed = () => setCustomTitlesVersion((v) => v + 1);
+    window.addEventListener('intertrain-history-renamed', onRenamed);
+    return () => window.removeEventListener('intertrain-history-renamed', onRenamed);
+  }, []);
+
+  // Gather all attempts across local folders + disk-recorded backend sessions
   const allAttempts: FlattenedAttempt[] = useMemo(() => {
+    const customTitles = getCustomHistoryTitlesMap();
     const list: FlattenedAttempt[] = [];
+    const seenSectionIds = new Set<string>();
+
     folders.forEach((folder) => {
       folder.attempts.forEach((attempt) => {
+        if (attempt.sectionId) {
+          seenSectionIds.add(attempt.sectionId);
+        }
+        const historyId = `attempt-${folder.id}-${attempt.attemptNumber}`;
         list.push({
+          historyId,
           folderId: folder.id,
           folderTitle: folder.title,
+          displayTitle: resolveAttemptTitle(attempt, folder.id, folder.title, customTitles),
           attempt,
         });
       });
     });
-    // Sort by attempt number / date descending
-    return list.sort((a, b) => b.attempt.attemptNumber - a.attempt.attemptNumber);
-  }, [folders]);
+
+    backendSessions.forEach((sess) => {
+      if (!sess.section_id || seenSectionIds.has(sess.section_id)) return;
+      const historyId = `sess-${sess.section_id}`;
+      const subj = sess.subject || 'Technical Interview';
+      const folderId = subj.toLowerCase().includes('devops')
+        ? 'devops'
+        : subj.toLowerCase().includes('backend')
+        ? 'backend'
+        : subj.toLowerCase().includes('data')
+        ? 'data-manager'
+        : subj.toLowerCase().includes('ai')
+        ? 'ai-ml'
+        : 'ui-ux';
+
+      const rawIso = sess.completed_at || sess.started_at;
+      const ts = parseHistoryTimestamp(rawIso);
+      const parsedDate = formatHistoryDateTime(ts || rawIso);
+      const durationSecs =
+        typeof sess.duration_seconds === 'number'
+          ? sess.duration_seconds
+          : computeDurationSeconds(sess.started_at, sess.completed_at);
+      const durationLabel =
+        durationSecs !== null ? formatElapsedDuration(durationSecs) : 'In progress';
+      const score = typeof sess.overall_score === 'number' ? sess.overall_score : 0;
+
+      const autoTitle =
+        sess.session_title && !isGenericHistoryTitle(sess.session_title, subj)
+          ? sess.session_title
+          : generateAutoHistoryTitle({ role: subj, folderTitle: subj });
+      const resolvedTitle = customTitles[historyId]?.trim() || autoTitle;
+
+      list.push({
+        historyId,
+        folderId,
+        folderTitle: subj,
+        backendSectionId: sess.section_id,
+        displayTitle: resolvedTitle,
+        attempt: {
+          attemptNumber: 1,
+          date: parsedDate,
+          timestamp: ts,
+          sectionId: sess.section_id,
+          duration: durationLabel,
+          role: subj,
+          title: resolvedTitle,
+          questions: [],
+          finalSummary:
+            sess.status === 'completed'
+              ? `Completed ${sess.current_round || 1}-round recorded interview session.`
+              : `Recorded live interview session (Round ${sess.current_round || 1} of 5).`,
+          tips: [],
+          metrics: {
+            confidence: score,
+            technicalAccuracy: score,
+            conciseness: score,
+            overallScore: score,
+          },
+        },
+      });
+    });
+
+    return list.sort((a, b) => {
+      const tsA = parseHistoryTimestamp(a.attempt);
+      const tsB = parseHistoryTimestamp(b.attempt);
+      if (tsA !== tsB) return tsB - tsA;
+      return b.attempt.attemptNumber - a.attempt.attemptNumber;
+    });
+  }, [folders, backendSessions, customTitlesVersion]);
 
   // Filtered attempts
   const filteredAttempts = useMemo(() => {
-    return allAttempts.filter(({ folderId, folderTitle, attempt }) => {
+    return allAttempts.filter(({ folderId, folderTitle, displayTitle, attempt }) => {
       if (selectedFilter !== 'all' && folderId !== selectedFilter) {
         return false;
       }
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
-        const titleMatch = (attempt.title || attempt.role || '').toLowerCase().includes(q);
+        const titleMatch = displayTitle.toLowerCase().includes(q);
+        const roleMatch = (attempt.role || '').toLowerCase().includes(q);
         return (
           folderTitle.toLowerCase().includes(q) ||
           titleMatch ||
+          roleMatch ||
           attempt.finalSummary.toLowerCase().includes(q)
         );
       }
@@ -214,44 +337,60 @@ export function HistoryView({
             </div>
           ) : (
             <div className="grid grid-cols-1 gap-4">
-              {filteredAttempts.map(({ folderId, folderTitle, attempt }) => {
+              {filteredAttempts.map(({ historyId, folderId, folderTitle, backendSectionId, displayTitle, attempt }) => {
+                const isEditing = editingKey === historyId;
+
                 return (
                   <div
-                    key={`${folderId}-${attempt.attemptNumber}`}
+                    key={historyId}
                     className="bg-white rounded-2xl border border-slate-200/90 hover:border-blue-400 shadow-xs hover:shadow-md transition-all p-5 flex flex-col md:flex-row md:items-center justify-between gap-5 group"
                   >
                     {/* Left Info */}
-                    <div className="space-y-2 min-w-0 max-w-2xl">
+                    <div className="space-y-2 min-w-0 flex-1 max-w-3xl">
                       <div className="flex flex-wrap items-center gap-2.5">
                         <span className="px-2.5 py-0.5 rounded-md text-[11px] font-bold bg-slate-100 text-slate-700 border border-slate-200">
-                          Attempt #{attempt.attemptNumber}
+                          {backendSectionId ? 'Recorded Session' : `Attempt #${attempt.attemptNumber}`}
                         </span>
-                        <span className="text-xs text-slate-400 flex items-center gap-1 font-medium">
-                          <Calendar className="w-3.5 h-3.5" />
-                          {attempt.date}
+                        <span
+                          className="text-xs text-slate-500 flex items-center gap-1 font-medium"
+                          title={formatExactDateTimeTooltip(attempt.timestamp, attempt.date)}
+                        >
+                          <Calendar className="w-3.5 h-3.5 text-slate-400" />
+                          {formatHistoryDateTime(attempt.timestamp, attempt.date)}
                         </span>
+                        {attempt.duration && (
+                          <>
+                            <span className="text-slate-300">·</span>
+                            <span className="text-xs text-slate-500 flex items-center gap-1 font-medium">
+                              <Clock className="w-3.5 h-3.5 text-slate-400" />
+                              {attempt.duration}
+                            </span>
+                          </>
+                        )}
                         <span className="text-slate-300">·</span>
                         <span className="text-xs font-semibold text-blue-600">
                           {folderTitle}
                         </span>
                       </div>
 
-                      {editingKey === `${folderId}-${attempt.attemptNumber}` ? (
+                      {isEditing ? (
                         <form
                           onSubmit={(e) => {
                             e.preventDefault();
                             const trimmed = editTitle.trim();
                             if (trimmed && onRenameHistoryItem) {
                               onRenameHistoryItem(
-                                `attempt-${folderId}-${attempt.attemptNumber}`,
+                                historyId,
                                 trimmed,
-                                folderId,
-                                attempt.attemptNumber
+                                backendSectionId ? undefined : folderId,
+                                backendSectionId ? undefined : attempt.attemptNumber,
+                                backendSectionId || attempt.sectionId
                               );
+                              setCustomTitlesVersion((v) => v + 1);
                             }
                             setEditingKey(null);
                           }}
-                          className="flex items-center gap-2 mt-1"
+                          className="flex items-center gap-2 mt-1 w-full"
                         >
                           <input
                             type="text"
@@ -261,39 +400,48 @@ export function HistoryView({
                               if (e.key === 'Escape') setEditingKey(null);
                             }}
                             autoFocus
-                            className="text-base font-bold text-slate-900 px-2.5 py-1 rounded-lg border border-blue-500 focus:outline-none ring-1 ring-blue-500/40"
+                            className="flex-1 min-w-[240px] text-base sm:text-lg font-bold text-slate-900 px-3 py-1.5 rounded-xl border border-blue-500 focus:outline-none ring-2 ring-blue-500/20 bg-white"
                           />
                           <button
                             type="submit"
-                            className="p-1.5 rounded-lg text-emerald-600 hover:bg-emerald-50 transition-colors cursor-pointer"
-                            title="Save"
+                            className="p-2 rounded-xl text-white bg-emerald-600 hover:bg-emerald-700 transition-colors cursor-pointer shrink-0"
+                            title="Save title (Enter)"
                           >
                             <Check className="w-4 h-4" />
                           </button>
                           <button
                             type="button"
                             onClick={() => setEditingKey(null)}
-                            className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100 transition-colors cursor-pointer"
-                            title="Cancel"
+                            className="p-2 rounded-xl text-slate-500 bg-slate-100 hover:bg-slate-200 transition-colors cursor-pointer shrink-0"
+                            title="Cancel (Esc)"
                           >
                             <X className="w-4 h-4" />
                           </button>
                         </form>
                       ) : (
-                        <div className="flex items-center gap-2 group/title">
-                          <h3 className="text-lg font-bold text-slate-900 tracking-tight group-hover:text-blue-600 transition-colors">
-                            {attempt.title || attempt.role}
+                        <div className="flex items-start gap-2.5 group/title">
+                          <h3
+                            onDoubleClick={() => {
+                              if (!onRenameHistoryItem) return;
+                              setEditingKey(historyId);
+                              setEditTitle(displayTitle);
+                            }}
+                            className="text-lg sm:text-xl font-extrabold text-slate-900 tracking-tight leading-snug group-hover:text-blue-600 transition-colors"
+                          >
+                            {displayTitle}
                           </h3>
                           {onRenameHistoryItem && (
                             <button
+                              type="button"
                               onClick={() => {
-                                setEditingKey(`${folderId}-${attempt.attemptNumber}`);
-                                setEditTitle(attempt.title || attempt.role);
+                                setEditingKey(historyId);
+                                setEditTitle(displayTitle);
                               }}
-                              className="opacity-0 group-hover/title:opacity-100 p-1 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-md transition-all cursor-pointer"
-                              title="Rename interview"
+                              className="mt-0.5 p-1.5 rounded-lg text-slate-400 hover:text-blue-600 hover:bg-blue-50 transition-all cursor-pointer shrink-0"
+                              title="Rename interview title"
+                              aria-label="Rename interview title"
                             >
-                              <Pencil className="w-3.5 h-3.5" />
+                              <Pencil className="w-4 h-4" />
                             </button>
                           )}
                         </div>
@@ -334,13 +482,13 @@ export function HistoryView({
                       {/* Review Action */}
                       <button
                         type="button"
-                        onClick={() =>
-                          onSelectFolder(
-                            folderId,
-                            attempt.attemptNumber,
-                            `attempt-${folderId}-${attempt.attemptNumber}`
-                          )
-                        }
+                        onClick={() => {
+                          if (backendSectionId && onSelectBackendSession) {
+                            onSelectBackendSession(backendSectionId, historyId);
+                          } else {
+                            onSelectFolder(folderId, attempt.attemptNumber, historyId);
+                          }
+                        }}
                         className="px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-blue-600 text-white text-xs font-bold transition-all shadow-xs flex items-center gap-1.5 cursor-pointer group-hover:bg-blue-600"
                       >
                         <span>View Review</span>

@@ -14,6 +14,7 @@ import {
   Volume2,
   Maximize2,
   ChevronDown,
+  Send,
 } from 'lucide-react';
 import { PracticeTrack, QuestionResponse, SpeechAnalytics, VisionAnalytics } from '../types';
 import { startLiveInterview, submitLiveAnswer, skipLiveQuestion, completeLiveInterview, type InterviewEvaluation } from '../services/liveInterview';
@@ -29,12 +30,16 @@ import {
   computeSegmentSpeechStats,
   aggregateSessionSpeechAnalytics,
 } from '../utils/speechAnalytics';
+import { formatElapsedDuration } from '../utils/historyTime';
 
 interface LivePracticeViewProps {
   track: PracticeTrack;
   sessionId?: string;
   initialCameraOn?: boolean;
   initialMicMuted?: boolean;
+  initialVideoDeviceId?: string;
+  initialAudioInputId?: string;
+  initialAudioOutputId?: string;
   userName?: string;
   onEndSession: (completedSession: {
     track: PracticeTrack;
@@ -57,6 +62,9 @@ export function LivePracticeView({
   sessionId,
   initialCameraOn = true,
   initialMicMuted = false,
+  initialVideoDeviceId = '',
+  initialAudioInputId = '',
+  initialAudioOutputId = '',
   userName = 'Candidate',
   onEndSession,
   onExit,
@@ -130,7 +138,11 @@ export function LivePracticeView({
   const sttStreamRef = useRef<MediaStream | null>(null);
   const answerBufferRef = useRef('');
   const interviewStartedRef = useRef(false);
+  const sessionStartMsRef = useRef<number>(Date.now());
   const processingAnswerRef = useRef(false);
+  const endingRef = useRef(false);
+  const [typedAnswer, setTypedAnswer] = useState('');
+  const [ttsFallbackHint, setTtsFallbackHint] = useState(false);
   const roundWordsRef = useRef<WordTiming[]>([]);
   const speechStartTsRef = useRef<number>(0);
   const speechSegmentsRef = useRef<SpeechSegmentTelemetry[]>([]);
@@ -151,14 +163,21 @@ export function LivePracticeView({
     enabled: isLiveCameraActive,
   });
 
-  // Video devices state
+  // Video & audio devices state (seeded from InterviewSetupView choices)
   const [videoDevices, setVideoDevices] = useState<MediaDeviceInfo[]>([]);
-  const [selectedDeviceId, setSelectedDeviceId] = useState<string>('');
+  const [selectedDeviceId, setSelectedDeviceId] = useState<string>(initialVideoDeviceId);
   const [audioInputDevices, setAudioInputDevices] = useState<MediaDeviceInfo[]>([]);
   const [audioOutputDevices, setAudioOutputDevices] = useState<MediaDeviceInfo[]>([]);
-  const [selectedAudioInputId, setSelectedAudioInputId] = useState('');
-  const [selectedAudioOutputId, setSelectedAudioOutputId] = useState('');
+  const [selectedAudioInputId, setSelectedAudioInputId] = useState(initialAudioInputId);
+  const [selectedAudioOutputId, setSelectedAudioOutputId] = useState(initialAudioOutputId);
   const [deviceMenuOpen, setDeviceMenuOpen] = useState(false);
+
+  useEffect(() => {
+    const audio = audioRef.current as (HTMLAudioElement & { setSinkId?: (id: string) => Promise<void> }) | null;
+    if (audio && selectedAudioOutputId && typeof audio.setSinkId === 'function') {
+      void audio.setSinkId(selectedAudioOutputId).catch(() => {});
+    }
+  }, [selectedAudioOutputId, aiAudioUrl]);
 
   // Enumerate video devices
   const loadVideoDevices = async () => {
@@ -533,8 +552,11 @@ export function LivePracticeView({
   };
 
   const finalizeSpokenAnswer = async (text: string) => {
-    if (!sessionId || processingAnswerRef.current || !text.trim()) return;
+    if (!sessionId || processingAnswerRef.current || endingRef.current || !text.trim()) return;
     processingAnswerRef.current = true;
+    if (audioRef.current) audioRef.current.pause();
+    setIsAiSpeaking(false);
+    setTtsFallbackHint(false);
     recordCurrentSpeechSegment(text);
     if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current);
     setInterviewStatus('processing');
@@ -544,6 +566,8 @@ export function LivePracticeView({
     try {
       const result = await submitLiveAnswer(sessionId, text.trim());
       if (interviewRound === 5 && codeSubmitted) {
+        if (endingRef.current) return;
+        endingRef.current = true;
         const visionSummary = vision.getSummary();
         const speechSummary = aggregateSessionSpeechAnalytics(speechSegmentsRef.current);
         const evaluation = await completeLiveInterview(sessionId, {
@@ -561,9 +585,13 @@ export function LivePracticeView({
         });
         setInterviewStatus('completed');
         setInterviewerSubtitle('Interview completed. Your full review is ready.');
+        const elapsedSecs =
+          typeof evaluation.duration_seconds === 'number'
+            ? evaluation.duration_seconds
+            : Math.max(1, Math.round((Date.now() - sessionStartMsRef.current) / 1000));
         onEndSession({
           track,
-          duration: formatTime(1477 - secondsRemaining),
+          duration: formatElapsedDuration(elapsedSecs),
           questions: [...completedQuestions, { id: `${sessionId}-5-code`, question: liveQuestion, response: `Submitted ${selectedLanguage} code for review. See the code review section for execution results.` }, { id: `${sessionId}-5-explanation`, question: 'Explain your submitted code and approach', response: text.trim() }],
           code: codeContent,
           language: selectedLanguage,
@@ -661,6 +689,7 @@ export function LivePracticeView({
     // Never capture the interviewer through the candidate microphone.
     stopSTT();
     setIsMuted(true);
+    setTtsFallbackHint(false);
     audioRef.current.src = url;
     audioRef.current.load();
     setInterviewStatus('speaking');
@@ -672,8 +701,9 @@ export function LivePracticeView({
       setInterviewError('');
     } catch (error) {
       console.warn('Browser blocked autoplay:', error);
-      setInterviewError('Browser blocked AI audio. Use Replay AI question once to continue.');
+      setInterviewError('Browser blocked AI audio. Click Replay AI question or continue with mic.');
       setIsAiSpeaking(false);
+      setTtsFallbackHint(true);
     }
   };
 
@@ -763,8 +793,10 @@ export function LivePracticeView({
     };
   }, [interviewStatus, aiAudioUrl, interviewRound]);
 
-  // End Session
+  // End Session (guarded against duplicate concurrent triggers)
   const handleEndSession = async () => {
+    if (endingRef.current) return;
+    endingRef.current = true;
     stopSTT();
     if (audioRef.current) audioRef.current.pause();
     const pendingTranscript = (finalTranscriptRef.current || answerBufferRef.current).trim();
@@ -784,10 +816,14 @@ export function LivePracticeView({
         setInterviewError(`Could not generate the full review: ${error instanceof Error ? error.message : String(error)}`);
       }
     }
+    const elapsedSecs =
+      typeof evaluation?.duration_seconds === 'number'
+        ? evaluation.duration_seconds
+        : Math.max(1, Math.round((Date.now() - sessionStartMsRef.current) / 1000));
     setInterviewStatus('completed');
     onEndSession({
       track,
-      duration: formatTime(1477 - secondsRemaining),
+      duration: formatElapsedDuration(elapsedSecs),
       questions: completedQuestions,
       code: codeContent,
       language: selectedLanguage,
@@ -889,7 +925,9 @@ export function LivePracticeView({
       speechStartTsRef.current = 0;
       setLiveSpeechStats(computeSegmentSpeechStats('', [], 0));
       setLayoutMode('video');
-      if (!isMuted) void startListening();
+      manualMuteRef.current = false;
+      setIsMuted(false);
+      window.setTimeout(() => void startListening(), 150);
     } catch (err) {
       setCodeOutput('Error during AI evaluation: ' + (err instanceof Error ? err.message : String(err)));
     } finally {
@@ -1442,7 +1480,42 @@ export function LivePracticeView({
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-3">
+                      <div className="flex items-center gap-2">
+                        {/* Session Countdown Pill in Coding Mode */}
+                        <span className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#161B24] border border-slate-700 text-[11px] font-mono font-bold text-slate-200">
+                          <Clock className="w-3 h-3 text-blue-400" />
+                          {formatTime(secondsRemaining)}
+                        </span>
+
+                        {/* Mic & Camera Toggles in Coding Mode */}
+                        <button
+                          type="button"
+                          onClick={handleToggleMute}
+                          className={`p-1.5 rounded-lg border text-xs transition-colors cursor-pointer ${
+                            isMuted
+                              ? 'bg-red-500/20 border-red-500/40 text-red-300'
+                              : 'bg-[#161B24] border-slate-700 text-slate-300 hover:text-white'
+                          }`}
+                          title={isMuted ? 'Unmute microphone' : 'Mute microphone'}
+                          aria-label={isMuted ? 'Unmute microphone' : 'Mute microphone'}
+                        >
+                          {isMuted ? <MicOff className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={handleToggleVideo}
+                          className={`p-1.5 rounded-lg border text-xs transition-colors cursor-pointer ${
+                            isVideoStopped
+                              ? 'bg-red-500/20 border-red-500/40 text-red-300'
+                              : 'bg-[#161B24] border-slate-700 text-slate-300 hover:text-white'
+                          }`}
+                          title={isVideoStopped ? 'Start camera' : 'Stop camera'}
+                          aria-label={isVideoStopped ? 'Start camera' : 'Stop camera'}
+                        >
+                          {isVideoStopped ? <VideoOff className="w-3.5 h-3.5" /> : <Video className="w-3.5 h-3.5" />}
+                        </button>
+
                         {/* Language Selector */}
                         <select
                           value={selectedLanguage}
@@ -1455,6 +1528,16 @@ export function LivePracticeView({
                           <option value="java">Java</option>
                           <option value="cpp">C++</option>
                         </select>
+
+                        <button
+                          type="button"
+                          onClick={handleEndSession}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-red-600 hover:bg-red-700 text-white text-[11px] font-bold transition-colors cursor-pointer"
+                          title="End interview session"
+                        >
+                          <PhoneOff className="w-3 h-3" />
+                          <span className="hidden md:inline">End</span>
+                        </button>
 
                         <button
                           type="button"
@@ -1750,14 +1833,34 @@ export function LivePracticeView({
                         {liveQuestion}
                       </p>
                       {aiAudioUrl && interviewStatus !== 'completed' && (
-                        <button
-                          type="button"
-                          onClick={() => void playQuestionAudio(aiAudioUrl)}
-                          className="w-full flex items-center justify-center gap-2 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold shadow-xs transition-all cursor-pointer"
-                        >
-                          <Volume2 className="w-3.5 h-3.5" />
-                          <span>{interviewStatus === 'speaking' ? 'AI is speaking...' : 'Replay AI question'}</span>
-                        </button>
+                        <div className="space-y-1.5">
+                          <button
+                            type="button"
+                            onClick={() => void playQuestionAudio(aiAudioUrl)}
+                            className="w-full flex items-center justify-center gap-2 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold shadow-xs transition-all cursor-pointer"
+                          >
+                            <Volume2 className="w-3.5 h-3.5" />
+                            <span>{interviewStatus === 'speaking' ? 'AI is speaking...' : 'Replay AI question'}</span>
+                          </button>
+                          {ttsFallbackHint && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setTtsFallbackHint(false);
+                                setInterviewError('');
+                                setIsAiSpeaking(false);
+                                setActiveSpeaker('candidate');
+                                manualMuteRef.current = false;
+                                setIsMuted(false);
+                                setInterviewStatus('listening');
+                                window.setTimeout(() => void startListening(), 150);
+                              }}
+                              className="w-full py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-[11px] font-semibold cursor-pointer"
+                            >
+                              Continue with Microphone (Skip Audio)
+                            </button>
+                          )}
+                        </div>
                       )}
                       <div className="pt-2 border-t border-blue-200/60 space-y-1.5">
                         <div className="flex items-center justify-between text-[10px] font-semibold text-slate-700">
@@ -1785,6 +1888,37 @@ export function LivePracticeView({
                         <div className="max-h-36 min-h-16 overflow-y-auto whitespace-pre-wrap break-words rounded-lg border border-blue-100 bg-white/90 p-2.5 text-[11px] leading-relaxed text-slate-700" aria-live="polite">
                           {liveTranscript || (interviewStatus === 'listening' && !isMuted ? 'Listening… your recognized answer will appear here.' : 'Your answer will appear here while you speak.')}
                         </div>
+
+                        {interviewRound > 0 && interviewStatus !== 'completed' && (
+                          <form
+                            onSubmit={(e) => {
+                              e.preventDefault();
+                              const val = typedAnswer.trim();
+                              if (!val || interviewStatus === 'processing') return;
+                              setTypedAnswer('');
+                              void finalizeSpokenAnswer(val);
+                            }}
+                            className="flex items-center gap-1.5 pt-1"
+                          >
+                            <input
+                              type="text"
+                              value={typedAnswer}
+                              onChange={(e) => setTypedAnswer(e.target.value)}
+                              disabled={interviewStatus === 'processing'}
+                              placeholder="Or type your answer / explanation..."
+                              className="flex-1 min-w-0 rounded-lg border border-blue-200 bg-white px-2.5 py-1.5 text-[11px] text-slate-800 placeholder-slate-400 focus:outline-none focus:border-blue-500 disabled:opacity-60"
+                            />
+                            <button
+                              type="submit"
+                              disabled={!typedAnswer.trim() || interviewStatus === 'processing'}
+                              className="p-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 text-white transition-colors cursor-pointer disabled:cursor-not-allowed shrink-0"
+                              title="Submit typed answer"
+                              aria-label="Submit typed answer"
+                            >
+                              <Send className="w-3.5 h-3.5" />
+                            </button>
+                          </form>
+                        )}
                       </div>
                     </div>
                   ) : (

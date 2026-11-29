@@ -9,6 +9,10 @@ export interface InterviewEvaluation {
   summary: string;
   strengths: string[];
   improvements: string[];
+  session_title?: string;
+  started_at?: string;
+  completed_at?: string | null;
+  duration_seconds?: number | null;
   coding_problem?: CodingProblem;
   code_submission?: { language: string; code: string };
   code_execution?: CodeTestResult[];
@@ -20,11 +24,13 @@ export interface InterviewEvaluation {
 export interface LiveInterviewSectionDetail {
   section_id: string;
   subject: string;
+  session_title?: string;
   status: string;
   total_rounds: number;
   current_round: number;
   started_at?: string;
   completed_at?: string | null;
+  duration_seconds?: number | null;
   final_result?: InterviewEvaluation | null;
   coding_problem?: CodingProblem | null;
   code_submission?: { language: string; code: string } | null;
@@ -42,12 +48,26 @@ export interface LiveInterviewSectionDetail {
   }>;
 }
 
+export interface BackendSessionSummary {
+  section_id: string;
+  subject: string;
+  session_title?: string;
+  difficulty: string;
+  status: string;
+  current_round: number;
+  started_at: string;
+  completed_at?: string | null;
+  duration_seconds?: number | null;
+  overall_score?: number;
+}
+
 export interface LiveInterviewResult {
   section_id: string;
   round: number;
   total_rounds: number;
   question?: string;
   audio_url?: string;
+  session_title?: string;
   completed: boolean;
   round_type?: 'interview' | 'coding';
   coding_problem?: CodingProblem;
@@ -99,6 +119,22 @@ export function getLiveInterviewSection(sectionId: string) {
   return request<LiveInterviewSectionDetail>(`/api/live-interview/${encodeURIComponent(sectionId)}`, {
     method: 'GET',
   });
+}
+
+export function listLiveInterviewSessions() {
+  return request<BackendSessionSummary[]>('/api/live-interview/sessions', {
+    method: 'GET',
+  });
+}
+
+export function renameLiveInterviewSection(sectionId: string, title: string) {
+  return request<{ section_id: string; session_title: string }>(
+    `/api/live-interview/${encodeURIComponent(sectionId)}/title`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify({ title }),
+    }
+  );
 }
 
 export function submitLiveAnswer(sectionId: string, answer: string) {

@@ -29,6 +29,7 @@ import {
   Check,
 } from 'lucide-react';
 import { NavTab } from '../types';
+import { loadPreferences, savePreferences } from '../components/SettingsModal';
 
 export interface ProfileViewProps {
   userName?: string;
@@ -129,16 +130,16 @@ export function ProfileView({
 
   // Social Links
   const [linkedinUrl, setLinkedinUrl] = useState(() => {
-    return localStorage.getItem('intertrain_profile_linkedin') || 'linkedin.com/in/billubadmash';
+    return localStorage.getItem('intertrain_profile_linkedin') || 'linkedin.com/in/candidate';
   });
   const [githubUrl, setGithubUrl] = useState(() => {
-    return localStorage.getItem('intertrain_profile_github') || 'github.com/billubadmash';
+    return localStorage.getItem('intertrain_profile_github') || 'github.com/candidate';
   });
   const [portfolioUrl, setPortfolioUrl] = useState(() => {
-    return localStorage.getItem('intertrain_profile_portfolio') || 'billu-dev.tech';
+    return localStorage.getItem('intertrain_profile_portfolio') || 'intertrain.dev';
   });
   const [twitterUrl, setTwitterUrl] = useState(() => {
-    return localStorage.getItem('intertrain_profile_twitter') || '@billubadmash';
+    return localStorage.getItem('intertrain_profile_twitter') || '@intertrain_dev';
   });
 
   // Skills
@@ -152,85 +153,116 @@ export function ProfileView({
   const [isAddingSkill, setIsAddingSkill] = useState(false);
 
   // Education list
-  const [educationList, setEducationList] = useState<EducationItem[]>([
-    {
-      id: 'edu-1',
-      degree: 'Bachelor of Computer Applications (BCA)',
-      institution: 'University of Mumbai',
-      period: '2024 – 2027',
-      score: 'CGPA: 8.8 / 10',
-      description:
-        'Coursework: Data Structures & Algorithms, Database Systems, Web Technologies, Object-Oriented Software Design.',
-    },
-    {
-      id: 'edu-2',
-      degree: 'Higher Secondary Certificate (HSC - Science)',
-      institution: 'Maharashtra State Board of Secondary & Higher Secondary Education',
-      period: '2022 – 2024',
-      score: 'Score: 91.4%',
-      description: 'Major subjects: Computer Science, Mathematics, Physics, Chemistry.',
-    },
-  ]);
+  const [educationList, setEducationList] = useState<EducationItem[]>(() => {
+    try {
+      const saved = localStorage.getItem('intertrain_profile_education');
+      if (saved) return JSON.parse(saved);
+    } catch {}
+    return [
+      {
+        id: 'edu-1',
+        degree: 'Bachelor of Computer Applications (BCA)',
+        institution: 'University of Mumbai',
+        period: '2024 – 2027',
+        score: 'CGPA: 8.8 / 10',
+        description:
+          'Coursework: Data Structures & Algorithms, Database Systems, Web Technologies, Object-Oriented Software Design.',
+      },
+      {
+        id: 'edu-2',
+        degree: 'Higher Secondary Certificate (HSC - Science)',
+        institution: 'Maharashtra State Board of Secondary & Higher Secondary Education',
+        period: '2022 – 2024',
+        score: 'Score: 91.4%',
+        description: 'Major subjects: Computer Science, Mathematics, Physics, Chemistry.',
+      },
+    ];
+  });
 
   // Experience list
-  const [experienceList, setExperienceList] = useState<ExperienceItem[]>([
-    {
-      id: 'exp-1',
-      role: 'Full-Stack Developer Intern',
-      company: 'TechNest Labs, Mumbai',
-      location: 'Hybrid',
-      period: 'Jun 2025 – Present',
-      description:
-        'Architected real-time WebSocket dashboard for microservice telemetry. Engineered FastAPI endpoints and integrated PostgreSQL with indexing optimization.',
-      skills: ['FastAPI', 'React', 'PostgreSQL', 'Docker'],
-    },
-    {
-      id: 'exp-2',
-      role: 'Open-Source Contributor & Web Lead',
-      company: 'College Tech Club (CSI Student Chapter)',
-      location: 'Mumbai',
-      period: 'Aug 2024 – May 2025',
-      description:
-        'Mentored 60+ junior peers on modern JavaScript, Git workflows, and API architectures. Led development of the annual hackathon portal.',
-      skills: ['TypeScript', 'Next.js', 'Tailwind CSS'],
-    },
-  ]);
+  const [experienceList, setExperienceList] = useState<ExperienceItem[]>(() => {
+    try {
+      const saved = localStorage.getItem('intertrain_profile_experience');
+      if (saved) return JSON.parse(saved);
+    } catch {}
+    return [
+      {
+        id: 'exp-1',
+        role: 'Full-Stack Developer Intern',
+        company: 'TechNest Labs, Mumbai',
+        location: 'Hybrid',
+        period: 'Jun 2025 – Present',
+        description:
+          'Architected real-time WebSocket dashboard for microservice telemetry. Engineered FastAPI endpoints and integrated scalable indexing optimization.',
+        skills: ['FastAPI', 'React', 'Docker', 'Python'],
+      },
+      {
+        id: 'exp-2',
+        role: 'Open-Source Contributor & Web Lead',
+        company: 'College Tech Club (CSI Student Chapter)',
+        location: 'Mumbai',
+        period: 'Aug 2024 – May 2025',
+        description:
+          'Mentored 60+ junior peers on modern JavaScript, Git workflows, and API architectures. Led development of the annual hackathon portal.',
+        skills: ['TypeScript', 'React', 'Tailwind CSS'],
+      },
+    ];
+  });
 
   // Projects list
-  const [projectList, setProjectList] = useState<ProjectItem[]>([
-    {
-      id: 'proj-1',
-      title: 'InterTrain — Multi-Agent AI Mock Interviewer',
-      tagline: 'Real-time behavioral & coding interview simulator with code execution sandbox',
-      tags: ['React', 'TypeScript', 'FastAPI', 'Gemini Live', 'WebRTC'],
-      githubUrl: 'https://github.com/billubadmash/intertrain',
-      demoUrl: 'https://intertrain.io',
-    },
-    {
-      id: 'proj-2',
-      title: 'Distributed Redis Task Queue',
-      tagline: 'Lightweight asynchronous job processor with worker concurrency control and retries',
-      tags: ['Python', 'Redis', 'Docker', 'Asyncio'],
-      githubUrl: 'https://github.com/billubadmash/task-queue',
-    },
-    {
-      id: 'proj-3',
-      title: 'Smart Campus Attendance Ledger',
-      tagline: 'Automated campus student presence tracker with tamper-evident audit trail',
-      tags: ['React', 'Node.js', 'PostgreSQL'],
-      githubUrl: 'https://github.com/billubadmash/campus-ledger',
-    },
-  ]);
+  const [projectList, setProjectList] = useState<ProjectItem[]>(() => {
+    try {
+      const saved = localStorage.getItem('intertrain_profile_projects');
+      if (saved) return JSON.parse(saved);
+    } catch {}
+    return [
+      {
+        id: 'proj-1',
+        title: 'InterTrain — Multi-Agent AI Mock Interviewer',
+        tagline: 'Real-time behavioral & coding interview simulator with code execution sandbox',
+        tags: ['React', 'TypeScript', 'FastAPI', 'Deepgram', 'MediaPipe'],
+        githubUrl: 'https://github.com/DreamingVaishu/InterTrain',
+        demoUrl: 'https://intertrain.io',
+      },
+      {
+        id: 'proj-2',
+        title: 'Distributed Redis Task Queue',
+        tagline: 'Lightweight asynchronous job processor with worker concurrency control and retries',
+        tags: ['Python', 'Redis', 'Docker', 'Asyncio'],
+        githubUrl: 'https://github.com/intertrain/task-queue',
+      },
+      {
+        id: 'proj-3',
+        title: 'Smart Campus Attendance Ledger',
+        tagline: 'Automated campus student presence tracker with tamper-evident audit trail',
+        tags: ['React', 'Node.js', 'REST API'],
+        githubUrl: 'https://github.com/intertrain/campus-ledger',
+      },
+    ];
+  });
 
-  // Interviewer Persona / Rigor
-  const [interviewerStyle, setInterviewerStyle] = useState<'supportive' | 'balanced' | 'rigorous'>('rigorous');
-  const [codeLanguage, setCodeLanguage] = useState<'typescript' | 'python' | 'cpp' | 'java'>('typescript');
-  const [enableVoiceSynth, setEnableVoiceSynth] = useState(true);
-  const [autoTimer, setAutoTimer] = useState(true);
+  // Interviewer Persona / Rigor (synced with intertrain_preferences)
+  const [interviewerStyle, setInterviewerStyle] = useState<'supportive' | 'balanced' | 'rigorous'>(() => loadPreferences().interviewerStyle);
+  const [codeLanguage, setCodeLanguage] = useState<'typescript' | 'python' | 'cpp' | 'java'>(() => {
+    return (localStorage.getItem('intertrain_profile_code_lang') as 'typescript' | 'python' | 'cpp' | 'java') || 'python';
+  });
+  const [enableVoiceSynth, setEnableVoiceSynth] = useState(() => loadPreferences().enableVoiceSynth);
+  const [autoTimer, setAutoTimer] = useState(() => loadPreferences().autoStartTimer);
 
   // Resume status
-  const [resumeUploaded, setResumeUploaded] = useState(false);
-  const [resumeFileName, setResumeFileName] = useState('');
+  const [resumeUploaded, setResumeUploaded] = useState(() => localStorage.getItem('intertrain_profile_resume_uploaded') === 'true');
+  const [resumeFileName, setResumeFileName] = useState(() => localStorage.getItem('intertrain_profile_resume_name') || '');
+
+  useEffect(() => {
+    const syncPrefs = () => {
+      const prefs = loadPreferences();
+      setInterviewerStyle(prefs.interviewerStyle);
+      setEnableVoiceSynth(prefs.enableVoiceSynth);
+      setAutoTimer(prefs.autoStartTimer);
+    };
+    window.addEventListener('intertrain-preferences-updated', syncPrefs);
+    return () => window.removeEventListener('intertrain-preferences-updated', syncPrefs);
+  }, []);
 
   // UI status
   const [showToast, setShowToast] = useState(false);
@@ -277,6 +309,15 @@ export function ProfileView({
     localStorage.setItem('intertrain_profile_github', githubUrl);
     localStorage.setItem('intertrain_profile_portfolio', portfolioUrl);
     localStorage.setItem('intertrain_profile_twitter', twitterUrl);
+    localStorage.setItem('intertrain_profile_education', JSON.stringify(educationList));
+    localStorage.setItem('intertrain_profile_experience', JSON.stringify(experienceList));
+    localStorage.setItem('intertrain_profile_projects', JSON.stringify(projectList));
+    localStorage.setItem('intertrain_profile_code_lang', codeLanguage);
+    savePreferences({
+      interviewerStyle,
+      enableVoiceSynth,
+      autoStartTimer: autoTimer,
+    });
 
     if (onUpdateUser) {
       onUpdateUser({ name: name.trim() || 'Developer', email: email.trim() || 'developer@intertrain.io' });
@@ -335,6 +376,10 @@ export function ProfileView({
     if (file) {
       setResumeFileName(file.name);
       setResumeUploaded(true);
+      try {
+        localStorage.setItem('intertrain_profile_resume_name', file.name);
+        localStorage.setItem('intertrain_profile_resume_uploaded', 'true');
+      } catch {}
       setToastMessage(`Resume "${file.name}" uploaded successfully!`);
       setShowToast(true);
       setTimeout(() => setShowToast(false), 3000);
