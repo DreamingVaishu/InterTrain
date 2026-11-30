@@ -1,9 +1,36 @@
 import { useEffect, useRef, useState } from 'react';
+import EditorWorker from 'monaco-editor/editor/editor.worker.js?worker';
+import TsWorker from 'monaco-editor/languages/features/typescript/ts.worker.js?worker';
+
+interface MonacoDisposable {
+  dispose: () => void;
+}
+
+interface MonacoModel {
+  dispose: () => void;
+}
+
+interface MonacoCodeEditorInstance {
+  getValue: () => string;
+  setValue: (newValue: string) => void;
+  getModel: () => MonacoModel | null;
+  onDidChangeModelContent: (listener: () => void) => MonacoDisposable;
+  dispose: () => void;
+}
+
+interface MonacoApi {
+  editor: {
+    create: (domElement: HTMLElement, options: Record<string, unknown>) => MonacoCodeEditorInstance;
+    setModelLanguage: (model: MonacoModel, languageId: string) => void;
+  };
+}
 
 declare global {
   interface Window {
-    require?: any;
-    monaco?: any;
+    monaco?: MonacoApi;
+    MonacoEnvironment?: {
+      getWorker?: (workerId: string, label: string) => Worker;
+    };
   }
 }
 
@@ -13,80 +40,46 @@ interface MonacoEditorProps {
   onChange: (value: string) => void;
 }
 
-const MONACO_VS_URL = 'https://cdn.jsdelivr.net/npm/monaco-editor@0.52.2/min/vs';
-const MONACO_LOADER_URL = `${MONACO_VS_URL}/loader.js`;
+let monacoLoadPromise: Promise<MonacoApi> | null = null;
 
-let monacoLoadPromise: Promise<any> | null = null;
+function configureMonacoWorkers() {
+  if (typeof window === 'undefined') return;
+  if (!window.MonacoEnvironment) {
+    window.MonacoEnvironment = {
+      getWorker(_workerId: string, label: string) {
+        if (label === 'typescript' || label === 'javascript') {
+          return new TsWorker();
+        }
+        return new EditorWorker();
+      },
+    };
+  }
+}
 
 /**
- * Loads Monaco lazily on demand so AMD `window.define` never leaks globally
- * onto non-editor routes where MediaPipe UMD WASM loaders run.
+ * Dynamically imports locally bundled `monaco-editor` (lazy chunked by Vite),
+ * eliminating CDN latency, CSP/Tracking-Prevention blocks, and AMD `define()` conflicts.
  */
-function ensureMonacoLoaded(): Promise<any> {
+function ensureMonacoLoaded(): Promise<MonacoApi> {
   if (typeof window === 'undefined') {
     return Promise.reject(new Error('Window unavailable'));
   }
   if (window.monaco?.editor) {
     return Promise.resolve(window.monaco);
   }
-  if (monacoLoadPromise) {
-    return monacoLoadPromise;
-  }
-
-  monacoLoadPromise = new Promise((resolve, reject) => {
-    const loadMain = () => {
-      try {
-        if (!window.require) {
-          reject(new Error('Monaco AMD loader unavailable'));
-          return;
-        }
-        window.require.config({ paths: { vs: MONACO_VS_URL } });
-        window.require(
-          ['vs/editor/editor.main'],
-          () => {
-            if (window.monaco?.editor) {
-              resolve(window.monaco);
-            } else {
-              reject(new Error('Monaco editor failed to initialize'));
-            }
-          },
-          (err: unknown) => {
-            reject(err instanceof Error ? err : new Error('Failed to load Monaco editor'));
-          }
-        );
-      } catch (err) {
-        reject(err instanceof Error ? err : new Error('Failed to configure Monaco'));
-      }
-    };
-
-    if (window.require && typeof window.require.config === 'function') {
-      loadMain();
-      return;
-    }
-
-    const existing = document.querySelector<HTMLScriptElement>('script[data-monaco-loader="true"]');
-    if (existing) {
-      existing.addEventListener('load', loadMain, { once: true });
-      existing.addEventListener('error', () => reject(new Error('Failed to load Monaco loader script')), {
-        once: true,
+  if (!monacoLoadPromise) {
+    configureMonacoWorkers();
+    monacoLoadPromise = import('monaco-editor')
+      .then((mod) => {
+        const monaco = mod as unknown as MonacoApi;
+        window.monaco = monaco;
+        return monaco;
+      })
+      .catch((err) => {
+        monacoLoadPromise = null;
+        throw err;
       });
-      return;
-    }
-
-    const script = document.createElement('script');
-    script.src = MONACO_LOADER_URL;
-    script.async = true;
-    script.dataset.monacoLoader = 'true';
-    script.addEventListener('load', loadMain, { once: true });
-    script.addEventListener('error', () => reject(new Error('Failed to fetch Monaco loader script')), {
-      once: true,
-    });
-    document.head.appendChild(script);
-  }).catch((err) => {
-    monacoLoadPromise = null;
-    throw err;
-  });
-
+  }
   return monacoLoadPromise;
 }
 
@@ -103,10 +96,12 @@ function monacoLanguage(language: string) {
 
 export function MonacoEditor({ value, language, onChange }: MonacoEditorProps) {
   const containerRef = useRef<HTMLDivElement>(null);
-  const editorRef = useRef<any>(null);
+  const editorRef = useRef<MonacoCodeEditorInstance | null>(null);
   const changeRef = useRef(onChange);
   const valueRef = useRef(value);
   const languageRef = useRef(language);
+  const suppressChangeRef = useRef(false);
+  const [isLoading, setIsLoading] = useState(!window.monaco?.editor);
   const [fallbackActive, setFallbackActive] = useState(false);
 
   changeRef.current = onChange;
@@ -121,7 +116,7 @@ export function MonacoEditor({ value, language, onChange }: MonacoEditorProps) {
         const monaco = await ensureMonacoLoaded();
         if (disposed || !containerRef.current) return;
 
-        editorRef.current = monaco.editor.create(containerRef.current, {
+        const instance = monaco.editor.create(containerRef.current, {
           value: valueRef.current,
           language: monacoLanguage(languageRef.current),
           theme: 'vs-dark',
@@ -135,13 +130,17 @@ export function MonacoEditor({ value, language, onChange }: MonacoEditorProps) {
           wordWrap: 'on',
         });
 
-        editorRef.current.onDidChangeModelContent(() => {
-          changeRef.current(editorRef.current.getValue());
+        editorRef.current = instance;
+        instance.onDidChangeModelContent(() => {
+          if (suppressChangeRef.current) return;
+          changeRef.current(instance.getValue());
         });
+        setIsLoading(false);
         setFallbackActive(false);
       } catch (err) {
         if (!disposed) {
           console.warn('Monaco unavailable, falling back to plain code editor:', err);
+          setIsLoading(false);
           setFallbackActive(true);
         }
       }
@@ -151,24 +150,33 @@ export function MonacoEditor({ value, language, onChange }: MonacoEditorProps) {
 
     return () => {
       disposed = true;
+      const model = editorRef.current?.getModel();
       editorRef.current?.dispose();
+      model?.dispose();
       editorRef.current = null;
     };
   }, []);
 
   useEffect(() => {
-    if (!editorRef.current) return;
-    const current = editorRef.current.getValue();
-    if (current !== value) {
-      editorRef.current.setValue(value);
+    const instance = editorRef.current;
+    if (!instance) return;
+    if (instance.getValue() !== value) {
+      suppressChangeRef.current = true;
+      try {
+        instance.setValue(value);
+      } finally {
+        suppressChangeRef.current = false;
+      }
     }
   }, [value]);
 
   useEffect(() => {
-    if (!editorRef.current || !window.monaco) return;
-    const model = editorRef.current.getModel();
+    const instance = editorRef.current;
+    const monaco = window.monaco;
+    if (!instance || !monaco) return;
+    const model = instance.getModel();
     if (model) {
-      window.monaco.editor.setModelLanguage(model, monacoLanguage(language));
+      monaco.editor.setModelLanguage(model, monacoLanguage(language));
     }
   }, [language]);
 
@@ -179,10 +187,19 @@ export function MonacoEditor({ value, language, onChange }: MonacoEditorProps) {
         onChange={(e) => onChange(e.target.value)}
         spellCheck={false}
         placeholder="Write your solution here..."
-        className="w-full h-full resize-none bg-[#0B0F19] text-slate-100 font-mono text-[13px] leading-relaxed p-4 focus:outline-none"
+        className="w-full h-full resize-none bg-[#0B0F19] text-slate-100 font-mono text-[13px] leading-relaxed p-4 focus:outline-none select-text"
       />
     );
   }
 
-  return <div ref={containerRef} className="w-full h-full" />;
+  return (
+    <div className="relative w-full h-full select-text">
+      {isLoading && (
+        <div className="absolute inset-0 z-10 flex items-center justify-center bg-[#0B0F19] text-xs font-mono text-slate-400">
+          Loading code editor...
+        </div>
+      )}
+      <div ref={containerRef} className="w-full h-full select-text" />
+    </div>
+  );
 }

@@ -11,7 +11,7 @@ React 19 + TypeScript + Vite client application for **InterTrain**, providing re
 - **Styling:** Tailwind CSS v4 (`@tailwindcss/vite`) + Lucide React icons
 - **Animated Agent Panels:** Synchronized, muted MP4 playback (`AgentAvatarVideo` + `useAgentVideoManager`) across Conference & Coding layouts
 - **Computer Vision:** `@mediapipe/tasks-vision` (`FaceLandmarker` + `PoseLandmarker`, cached WASM loader under `public/mediapipe/wasm/`)
-- **Code Workspace:** Lazy-loaded `MonacoEditor` (Python, JavaScript, TypeScript, Java, C++) with resilient plain-editor fallback
+- **Code Workspace:** Locally bundled `monaco-editor` (lazy Vite-chunked ESM + web workers for Python, JavaScript, TypeScript, Java, and C++) with resilient plain-editor fallback
 - **Audio & Streaming:** MediaDevices API, Web Audio API (`AnalyserNode`, speaker test chime, `setSinkId` output routing), HTML5 Audio, WebSocket STT client
 
 ---
@@ -33,8 +33,8 @@ Frontend/
     │   │   ├── agentVideos.ts           # Exact MP4 asset map, role state types & cue timestamps
     │   │   └── AgentAvatarVideo.tsx     # Flicker-free strictly muted layered avatar video player
     │   ├── Sidebar.tsx                  # Resizable nav rail, searchable Recents, inline rename, profile menu
-    │   ├── RobotAssistant.tsx           # Interactive mascot component (cards & onboarding views)
-    │   ├── MonacoEditor.tsx             # Lazy-loaded scratch code editor with offline/CDN fallback
+    │   ├── RobotAssistant.tsx           # Animated SVG mascot (waving greeting, coding laptop & thumbs-up)
+    │   ├── MonacoEditor.tsx             # Locally bundled code editor (Vite workers + textarea fallback)
     │   ├── SettingsModal.tsx            # Synced intertrain_preferences modal (voice, timer, rigor)
     │   └── vision/
     │       ├── FaceTrackingOverlay.tsx  # Real-time 478-point wireframe & iris canvas overlay
@@ -84,5 +84,5 @@ npm run preview      # Preview production build
 ## Backend Connectivity
 
 Defaults to `http://localhost:8000` (configurable via `VITE_API_URL` in `Frontend/.env`):
-- **REST Endpoints:** `http://localhost:8000/api/live-interview/*`, `/api/run-code`, `/api/summarize-history`
+- **REST Endpoints:** `http://localhost:8000/api/agents/status`, `/api/live-interview/*`, `/api/run-code`, `/api/summarize-history`
 - **WebSocket Streaming:** `ws://localhost:8000/ws/live-interview/{section_id}`

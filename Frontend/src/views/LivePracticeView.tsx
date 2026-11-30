@@ -899,8 +899,8 @@ export function LivePracticeView({
   // Run Code — real backend sandbox execution
   const handleRunCode = async () => {
     if (isExecuting) return;
+    setConsoleTab('console');
     if (!codeContent.trim()) {
-      setConsoleTab('console');
       setCodeOutput('> Please write your code in the editor before running.');
       return;
     }
@@ -913,11 +913,14 @@ export function LivePracticeView({
       let output = '';
       if (result.stdout) output += result.stdout;
       if (result.stderr) output += (output ? '\n\nSTDERR:\n' : 'STDERR:\n') + result.stderr;
+      if (!output && result.error) output = `${exitIcon} ${result.error}`;
       if (!output) output = exitIcon + ' (no output)';
-      if (result.error === 'timeout') output = '⏱ Execution timed out after 5 seconds.';
+      if (result.error === 'timeout' || result.error === 'Time Limit Exceeded') {
+        output = '⏱ Execution timed out while running your code.';
+      }
       setCodeOutput(
         output.trimEnd() +
-        `\n\n[Exit: ${result.exit_code} | Runtime: ${result.runtime_ms}ms]`
+        `\n\n[Exit: ${result.exit_code ?? '—'} | Runtime: ${result.runtime_ms}ms]`
       );
     } catch (err) {
       setCodeOutput('Error contacting execution sandbox: ' + (err instanceof Error ? err.message : String(err)));
@@ -926,7 +929,7 @@ export function LivePracticeView({
     }
   };
 
-  // Submit Code — real AI code evaluation via backend (strictly for code editor submissions)
+  // Submit Code — real AI code evaluation via backend (supports both Round 5 challenge and ad-hoc scratch check)
   const handleSubmitCode = async () => {
     if (isExecuting || !sessionId) return;
     if (!codeContent.trim()) {
@@ -935,7 +938,8 @@ export function LivePracticeView({
       return;
     }
     setIsExecuting(true);
-    setCodeOutput('Submitting to AI evaluator...');
+    setConsoleTab('console');
+    setCodeOutput('Running tests and Technical Interviewer review...');
     try {
       const submission = await apiSubmitCode(sessionId, codeContent, selectedLanguage);
       const review = submission.review;
@@ -950,12 +954,11 @@ export function LivePracticeView({
         results: submission.results || [],
       };
       setLastEvaluation(evaluation);
-      setCodeSubmitted(true);
       const passedCount = submission.results?.filter((r) => r.passed).length ?? review.tests_passed ?? 0;
       const totalCount = submission.results?.length ?? review.tests_total ?? 0;
       const verdictIcon = evaluation.verdict === 'Accepted' ? '✓' : evaluation.verdict === 'Rejected' ? '✗' : '△';
       const lines: string[] = [
-        `${verdictIcon} Verdict: ${evaluation.verdict} (Score: ${evaluation.score}/100 | Tests Passed: ${passedCount}/${totalCount})`,
+        `${verdictIcon} ${submission.is_scratch ? 'Scratch Check Verdict' : 'Verdict'}: ${evaluation.verdict} (Score: ${evaluation.score}/100 | Tests Passed: ${passedCount}/${totalCount})`,
         ``,
         `${evaluation.summary}`,
         ``,
@@ -972,23 +975,28 @@ export function LivePracticeView({
       }
       setCodeOutput(lines.join('\n'));
       setConsoleTab('testcases');
-      setLiveQuestion('Now explain your solution, why you chose this approach, and its time and space complexity.');
-      setInterviewerSubtitle('Please explain your submitted code aloud.');
-      setActiveSpeaker('candidate');
-      setAiAudioUrl('');
-      setInterviewStatus('listening');
-      setLiveTranscript('');
-      answerBufferRef.current = '';
-      finalTranscriptRef.current = '';
-      interimTranscriptRef.current = '';
-      roundWordsRef.current = [];
-      speechStartTsRef.current = 0;
-      setLiveSpeechStats(computeSegmentSpeechStats('', [], 0));
-      setLayoutMode('video');
-      manualMuteRef.current = false;
-      setIsMuted(false);
-      window.setTimeout(() => void startListening(), 150);
+
+      if (!submission.is_scratch) {
+        setCodeSubmitted(true);
+        setLiveQuestion('Now explain your solution, why you chose this approach, and its time and space complexity.');
+        setInterviewerSubtitle('Please explain your submitted code aloud.');
+        setActiveSpeaker('candidate');
+        setAiAudioUrl('');
+        setInterviewStatus('listening');
+        setLiveTranscript('');
+        answerBufferRef.current = '';
+        finalTranscriptRef.current = '';
+        interimTranscriptRef.current = '';
+        roundWordsRef.current = [];
+        speechStartTsRef.current = 0;
+        setLiveSpeechStats(computeSegmentSpeechStats('', [], 0));
+        setLayoutMode('video');
+        manualMuteRef.current = false;
+        setIsMuted(false);
+        window.setTimeout(() => void startListening(), 150);
+      }
     } catch (err) {
+      setConsoleTab('console');
       setCodeOutput('Error during AI evaluation: ' + (err instanceof Error ? err.message : String(err)));
     } finally {
       setIsExecuting(false);
@@ -1621,8 +1629,8 @@ export function LivePracticeView({
                     </div>
 
                   {/* Code Editor Body with Line Numbers */}
-                  <div className="flex-1 flex bg-[#0B0F19] overflow-hidden relative">
-                    <div className="flex-1 min-w-0 h-full"><MonacoEditor value={codeContent} language={selectedLanguage} onChange={setCodeContent} /></div>
+                  <div className="flex-1 min-h-0 flex bg-[#0B0F19] overflow-hidden relative select-text">
+                    <div className="flex-1 min-w-0 h-full select-text"><MonacoEditor value={codeContent} language={selectedLanguage} onChange={setCodeContent} /></div>
                   </div>
 
                   {/* Action Bar between Editor and Console: Run Code | Submit | Custom Input toggle */}
@@ -1994,6 +2002,35 @@ export function LivePracticeView({
                   ) : (
                     <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-500 text-center">
                       {interviewStatus === 'starting' ? 'Connecting to AI interviewer...' : 'Waiting for next question...'}
+                    </div>
+                  )}
+
+                  {/* Latest Submitted Code Evaluation Summary (always visible even after switching back to Video stage) */}
+                  {lastEvaluation && (
+                    <div className="p-3 rounded-xl border border-slate-200 bg-slate-50 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-bold text-slate-900">
+                          Code Evaluation: {lastEvaluation.verdict} ({lastEvaluation.score}/100)
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setConsoleTab('testcases');
+                            setLayoutMode('code');
+                          }}
+                          className="text-[10px] font-semibold text-blue-600 hover:text-blue-700 cursor-pointer shrink-0"
+                        >
+                          View Code &amp; Tests
+                        </button>
+                      </div>
+                      <p className="text-[11px] text-slate-600 leading-snug">
+                        {lastEvaluation.summary}
+                      </p>
+                      <div className="flex flex-wrap gap-2 text-[10px] text-slate-500 font-mono">
+                        <span>Time: {lastEvaluation.time_complexity}</span>
+                        <span>·</span>
+                        <span>Space: {lastEvaluation.space_complexity}</span>
+                      </div>
                     </div>
                   )}
 

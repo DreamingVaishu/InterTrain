@@ -34,16 +34,36 @@ export interface SubmitCodeResult {
   problem: CodingProblem;
   results: CodeTestResult[];
   review: CodeReview;
+  is_scratch?: boolean;
 }
 
 const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:8000';
+
+function parseApiError(rawText: string, status: number): string {
+  const trimmed = rawText.trim();
+  if (!trimmed) return `Request failed (${status})`;
+  try {
+    const parsed = JSON.parse(trimmed);
+    if (typeof parsed?.detail === 'string' && parsed.detail.trim()) {
+      return parsed.detail.trim();
+    }
+    if (typeof parsed?.message === 'string' && parsed.message.trim()) {
+      return parsed.message.trim();
+    }
+  } catch {
+    // Plain-text error response
+  }
+  return trimmed;
+}
 
 async function request<T>(path: string, options: RequestInit): Promise<T> {
   const response = await fetch(`${API_BASE}${path}`, {
     ...options,
     headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
   });
-  if (!response.ok) throw new Error((await response.text()) || `Request failed: ${response.status}`);
+  if (!response.ok) {
+    throw new Error(parseApiError(await response.text(), response.status));
+  }
   return response.json() as Promise<T>;
 }
 
@@ -66,14 +86,9 @@ export interface EvaluateCodeResult {
   memory_estimate?: string;
 }
 
-// evaluateCode() removed — /api/evaluate-code endpoint does not exist.
-// The EvaluateCodeResult interface above is kept because LivePracticeView uses it for state typing.
-
 export function runCode(code: string, language: string, testInput = '') {
   return request<{ stdout: string; stderr: string; exit_code: number | null; runtime_ms: number; error: string | null }>('/api/run-code', {
     method: 'POST',
     body: JSON.stringify({ code, language, test_input: testInput }),
   });
 }
-
-
