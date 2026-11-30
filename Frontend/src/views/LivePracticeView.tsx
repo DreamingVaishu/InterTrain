@@ -31,6 +31,8 @@ import {
   aggregateSessionSpeechAnalytics,
 } from '../utils/speechAnalytics';
 import { formatElapsedDuration } from '../utils/historyTime';
+import { AgentAvatarVideo } from '../components/avatar/AgentAvatarVideo';
+import { useAgentVideoManager, getSpeechAgentForRound } from '../hooks/useAgentVideoManager';
 
 interface LivePracticeViewProps {
   track: PracticeTrack;
@@ -155,6 +157,30 @@ export function LivePracticeView({
   const [codeContent, setCodeContent] = useState('');
   const [codeOutput, setCodeOutput] = useState<string>('');
   const [isExecuting, setIsExecuting] = useState(false);
+  const [isCompletingSession, setIsCompletingSession] = useState(false);
+  const reloadingAudioRef = useRef(false);
+
+  const {
+    interviewerState,
+    moderatorState,
+    observerState,
+    isObserverActive,
+    interviewerSpeechEventId,
+    moderatorSpeechEventId,
+    notifySpeechStart,
+    notifySpeechEnd,
+    handleSpeakingClipEnded,
+  } = useAgentVideoManager({
+    interviewStatus,
+    interviewRound,
+    isAiSpeaking,
+    activeSpeaker,
+    isExecuting,
+    isSkipping,
+    isCompletingSession,
+    codeSubmitted,
+    speechKey: `${interviewRound}:${aiAudioUrl}`,
+  });
 
   // Real-time MediaPipe Face Mesh & Confidence Vision System
   const isLiveCameraActive = cameraAvailable && !isVideoStopped && Boolean(mediaStream);
@@ -556,6 +582,7 @@ export function LivePracticeView({
     processingAnswerRef.current = true;
     if (audioRef.current) audioRef.current.pause();
     setIsAiSpeaking(false);
+    notifySpeechEnd();
     setTtsFallbackHint(false);
     recordCurrentSpeechSegment(text);
     if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current);
@@ -568,6 +595,7 @@ export function LivePracticeView({
       if (interviewRound === 5 && codeSubmitted) {
         if (endingRef.current) return;
         endingRef.current = true;
+        setIsCompletingSession(true);
         const visionSummary = vision.getSummary();
         const speechSummary = aggregateSessionSpeechAnalytics(speechSegmentsRef.current);
         const evaluation = await completeLiveInterview(sessionId, {
@@ -583,6 +611,7 @@ export function LivePracticeView({
           time_complexity: 'See code review',
           space_complexity: 'See code review',
         });
+        setIsCompletingSession(false);
         setInterviewStatus('completed');
         setInterviewerSubtitle('Interview completed. Your full review is ready.');
         const elapsedSecs =
@@ -633,12 +662,22 @@ export function LivePracticeView({
         setSelectedLanguage(result.coding_problem.language || 'python');
         setCodeContent('');
         setLiveQuestion(result.coding_problem.question);
+        setModeratorSubtitle(result.coding_problem.question);
         setInterviewerSubtitle(result.coding_problem.question);
-        setAiAudioUrl(result.audio_url ? `${API_BASE}${result.audio_url}` : '');
+        if (result.audio_url) {
+          setAiAudioUrl(`${API_BASE}${result.audio_url}`);
+        } else {
+          setAiAudioUrl('');
+          setInterviewStatus('listening');
+        }
+      } else if (result.audio_url) {
+        setAiAudioUrl(`${API_BASE}${result.audio_url}`);
       } else {
-        setAiAudioUrl(`${API_BASE}${result.audio_url || ''}`);
+        setAiAudioUrl('');
+        setInterviewStatus('listening');
       }
     } catch (error) {
+      setIsCompletingSession(false);
       setInterviewError(error instanceof Error ? error.message : 'Unable to process your answer.');
       setInterviewStatus('error');
     } finally {
@@ -651,6 +690,8 @@ export function LivePracticeView({
     setIsSkipping(true);
     stopSTT();
     if (audioRef.current) audioRef.current.pause();
+    setIsAiSpeaking(false);
+    notifySpeechEnd();
     try {
       const result = await skipLiveQuestion(sessionId);
       setCompletedQuestions((prev) => [...prev, { id: `${sessionId}-${interviewRound}-skip`, question: liveQuestion, response: '[Skipped]' }]);
@@ -667,10 +708,19 @@ export function LivePracticeView({
         setSelectedLanguage(result.coding_problem.language || 'python');
         setCodeContent('');
         setLiveQuestion(result.coding_problem.question);
+        setModeratorSubtitle(result.coding_problem.question);
         setInterviewerSubtitle(result.coding_problem.question);
-        setAiAudioUrl(result.audio_url ? `${API_BASE}${result.audio_url}` : '');
+        if (result.audio_url) {
+          setAiAudioUrl(`${API_BASE}${result.audio_url}`);
+        } else {
+          setAiAudioUrl('');
+          setInterviewStatus('listening');
+        }
+      } else if (result.audio_url) {
+        setAiAudioUrl(`${API_BASE}${result.audio_url}`);
       } else {
-        setAiAudioUrl(`${API_BASE}${result.audio_url || ''}`);
+        setAiAudioUrl('');
+        setInterviewStatus('listening');
       }
       setLiveTranscript('');
       answerBufferRef.current = '';
@@ -684,18 +734,21 @@ export function LivePracticeView({
     } finally { setIsSkipping(false); }
   };
 
-  const playQuestionAudio = async (url: string) => {
+  const playQuestionAudio = async (url: string, options?: { forceRestart?: boolean }) => {
     if (!audioRef.current || !url) return;
     // Never capture the interviewer through the candidate microphone.
     stopSTT();
     setIsMuted(true);
     setTtsFallbackHint(false);
+    reloadingAudioRef.current = true;
     audioRef.current.src = url;
     audioRef.current.load();
+    reloadingAudioRef.current = false;
     setInterviewStatus('speaking');
-    const speaker = interviewRound <= 1 ? 'moderator' : 'interviewer';
+    const speaker = getSpeechAgentForRound(interviewRound, codeSubmitted);
     setActiveSpeaker(speaker);
     setIsAiSpeaking(true);
+    notifySpeechStart(speaker, `${interviewRound}:${url}`, Boolean(options?.forceRestart));
     try {
       await audioRef.current.play();
       setInterviewError('');
@@ -703,6 +756,8 @@ export function LivePracticeView({
       console.warn('Browser blocked autoplay:', error);
       setInterviewError('Browser blocked AI audio. Click Replay AI question or continue with mic.');
       setIsAiSpeaking(false);
+      setInterviewStatus('listening');
+      notifySpeechEnd();
       setTtsFallbackHint(true);
     }
   };
@@ -760,17 +815,18 @@ export function LivePracticeView({
     if (!audio) return;
     const onPlay = () => {
       setIsAiSpeaking(true);
-      if (interviewRound <= 1) {
-        setActiveSpeaker('moderator');
-      } else {
-        setActiveSpeaker('interviewer');
-      }
+      const speaker = getSpeechAgentForRound(interviewRound, codeSubmitted);
+      setActiveSpeaker(speaker);
+      notifySpeechStart(speaker, `${interviewRound}:${aiAudioUrl}`);
     };
     const onPause = () => {
+      if (reloadingAudioRef.current) return;
       setIsAiSpeaking(false);
+      notifySpeechEnd();
     };
     const onEnded = () => {
       setIsAiSpeaking(false);
+      notifySpeechEnd();
       if (interviewStatus === 'speaking') {
         setActiveSpeaker('candidate');
         if (!manualMuteRef.current) {
@@ -791,14 +847,17 @@ export function LivePracticeView({
       audio.removeEventListener('pause', onPause);
       audio.removeEventListener('ended', onEnded);
     };
-  }, [interviewStatus, aiAudioUrl, interviewRound]);
+  }, [interviewStatus, aiAudioUrl, interviewRound, codeSubmitted, notifySpeechStart, notifySpeechEnd]);
 
   // End Session (guarded against duplicate concurrent triggers)
   const handleEndSession = async () => {
     if (endingRef.current) return;
     endingRef.current = true;
+    setIsCompletingSession(true);
     stopSTT();
     if (audioRef.current) audioRef.current.pause();
+    setIsAiSpeaking(false);
+    notifySpeechEnd();
     const pendingTranscript = (finalTranscriptRef.current || answerBufferRef.current).trim();
     if (pendingTranscript) {
       recordCurrentSpeechSegment(pendingTranscript);
@@ -820,6 +879,7 @@ export function LivePracticeView({
       typeof evaluation?.duration_seconds === 'number'
         ? evaluation.duration_seconds
         : Math.max(1, Math.round((Date.now() - sessionStartMsRef.current) / 1000));
+    setIsCompletingSession(false);
     setInterviewStatus('completed');
     onEndSession({
       track,
@@ -1063,10 +1123,12 @@ export function LivePracticeView({
                     {isModeratorSpeaking && (
                       <div className="absolute inset-0 rounded-2xl border-2 border-emerald-400 animate-ping opacity-30 pointer-events-none z-10" />
                     )}
-                    <img
-                      src="/avatars/moderator.jpg"
-                      alt="Moderator Robot"
-                      className="w-full h-full object-cover"
+                    <AgentAvatarVideo
+                      agent="moderator"
+                      state={moderatorState}
+                      speechEventId={moderatorSpeechEventId}
+                      onSpeakingComplete={() => handleSpeakingClipEnded('moderator')}
+                      ariaLabel="Moderator Robot"
                     />
 
                     <div className="absolute bottom-2.5 left-2.5 flex items-center gap-2 px-2.5 py-1 rounded-lg bg-black/70 backdrop-blur-md border border-white/10 shadow-md z-20">
@@ -1100,10 +1162,12 @@ export function LivePracticeView({
                     {isInterviewerSpeaking && (
                       <div className="absolute inset-0 rounded-2xl border-2 border-emerald-400 animate-ping opacity-30 pointer-events-none z-10" />
                     )}
-                    <img
-                      src="/avatars/interviewer.jpg"
-                      alt="Technical Interviewer Robot"
-                      className="w-full h-full object-cover"
+                    <AgentAvatarVideo
+                      agent="interviewer"
+                      state={interviewerState}
+                      speechEventId={interviewerSpeechEventId}
+                      onSpeakingComplete={() => handleSpeakingClipEnded('interviewer')}
+                      ariaLabel="Technical Interviewer Robot"
                     />
 
                     <div className="absolute bottom-2.5 left-2.5 flex items-center gap-2 px-2.5 py-1 rounded-lg bg-black/70 backdrop-blur-md border border-white/10 shadow-md z-20">
@@ -1219,10 +1283,11 @@ export function LivePracticeView({
                         : 'border-slate-200/90 hover:border-slate-300'
                     }`}
                   >
-                    <img
-                      src="/avatars/observer.jpg"
-                      alt="Observer Robot"
-                      className="w-full h-full object-cover"
+                    <AgentAvatarVideo
+                      agent="observer"
+                      state={observerState}
+                      active={isObserverActive}
+                      ariaLabel="Observer Robot"
                     />
 
                     <div className="absolute bottom-2.5 left-2.5 flex items-center gap-2 px-2.5 py-1 rounded-lg bg-black/70 backdrop-blur-md border border-white/10 shadow-md z-20">
@@ -1373,10 +1438,12 @@ export function LivePracticeView({
                     {isModeratorSpeaking && (
                       <div className="absolute inset-0 rounded-xl border-2 border-emerald-400 animate-ping opacity-30 pointer-events-none z-10" />
                     )}
-                    <img
-                      src="/avatars/moderator.jpg"
-                      alt="Moderator AI"
-                      className="w-full h-full object-cover"
+                    <AgentAvatarVideo
+                      agent="moderator"
+                      state={moderatorState}
+                      speechEventId={moderatorSpeechEventId}
+                      onSpeakingComplete={() => handleSpeakingClipEnded('moderator')}
+                      ariaLabel="Moderator AI"
                     />
 
                     {/* Speaking Equalizer Badge Top Right */}
@@ -1410,10 +1477,12 @@ export function LivePracticeView({
                     {isInterviewerSpeaking && (
                       <div className="absolute inset-0 rounded-xl border-2 border-emerald-400 animate-ping opacity-30 pointer-events-none z-10" />
                     )}
-                    <img
-                      src="/avatars/interviewer.jpg"
-                      alt="Technical Interviewer AI"
-                      className="w-full h-full object-cover"
+                    <AgentAvatarVideo
+                      agent="interviewer"
+                      state={interviewerState}
+                      speechEventId={interviewerSpeechEventId}
+                      onSpeakingComplete={() => handleSpeakingClipEnded('interviewer')}
+                      ariaLabel="Technical Interviewer AI"
                     />
 
                     {/* Speaking Equalizer Badge Top Right */}
@@ -1438,14 +1507,15 @@ export function LivePracticeView({
 
                   {/* 3. OBSERVER AI CAMERA */}
                   <div className="flex-1 relative rounded-xl overflow-hidden bg-slate-900 border border-slate-800 shadow-md min-h-0 group">
-                    <img
-                      src="/avatars/observer.jpg"
-                      alt="Observer AI"
-                      className="w-full h-full object-cover"
+                    <AgentAvatarVideo
+                      agent="observer"
+                      state={observerState}
+                      active={isObserverActive}
+                      ariaLabel="Observer AI"
                     />
 
                     {/* Badge Bottom Left: MicOff + Name + Organization */}
-                    <div className="absolute bottom-2.5 left-2.5 flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-black/75 backdrop-blur-md border border-white/10 shadow-md">
+                    <div className="absolute bottom-2.5 left-2.5 flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-black/75 backdrop-blur-md border border-white/10 shadow-md z-20">
                       <div className="w-4 h-4 rounded-md bg-red-500/20 flex items-center justify-center text-red-400">
                         <MicOff className="w-2.5 h-2.5" />
                       </div>
@@ -1836,7 +1906,7 @@ export function LivePracticeView({
                         <div className="space-y-1.5">
                           <button
                             type="button"
-                            onClick={() => void playQuestionAudio(aiAudioUrl)}
+                            onClick={() => void playQuestionAudio(aiAudioUrl, { forceRestart: true })}
                             className="w-full flex items-center justify-center gap-2 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold shadow-xs transition-all cursor-pointer"
                           >
                             <Volume2 className="w-3.5 h-3.5" />

@@ -27,6 +27,7 @@
 | Feature | Current Capability |
 | :--- | :--- |
 | **5-Round Progressive Flow** | Rounds 1–4 adapt in depth from warm-up to architecture trade-offs based on previous answers; Round 5 presents a practical coding task. |
+| **Animated Multi-Agent Video Stage** | State-driven muted MP4 animations (`idle`, one-shot `speaking`, `processing`, `observing`) across Moderator, Technical Interviewer, and Observer panels synced to round events and TTS speech in Conference & Coding modes. |
 | **Real-Time Voice Pipeline + Fallback** | Deepgram Nova-3 WebSocket STT (with filler words and word timings), Deepgram Aura-2 WAV TTS playback, plus an inline typed-answer bar when muted or without a mic. |
 | **MediaPipe Vision & Confidence Telemetry** | Real-time 478-point `FaceLandmarker` wireframe mesh + `PoseLandmarker` posture checks computing observable eye-contact, focus, posture, lighting luminance, and composite Confidence % gauges. |
 | **Speech Pattern & Fluency Analytics** | Live and persisted WPM, filler-word counts/breakdown, pause count/duration (`>= 1.2s`), and fluency scores (`0–100`). |
@@ -57,8 +58,7 @@ graph TD
 ```
 
 ### Current Scope Notes
-- LLM prompt orchestration currently runs via unified `ask_ai()` calls in `Backend/main.py` ahead of specialized Multi-Agent orchestrator separation.
-- Session state is persisted in flat JSON files (`Backend/sections/section_*.json`) and browser `localStorage` while database integration is handled separately.
+- Dedicated Multi-Agent backend orchestration and Database persistence layers are handled separately by teammates; the current backend coordinates prompts via unified `ask_ai()` calls and persists sessions to disk JSON (`Backend/sections/section_*.json`) and browser `localStorage`.
 
 ---
 

@@ -41,6 +41,21 @@ const LUMA_INTERVAL_MS = 250; // 4 Hz pixel brightness sampling
 const MOVEMENT_WINDOW_MS = 500;
 const EMA_ALPHA = 0.2;
 
+type VisionFileset = Awaited<ReturnType<typeof FilesetResolver.forVisionTasks>>;
+let cachedVisionFilesetPromise: Promise<VisionFileset> | null = null;
+
+function getVisionFileset(): Promise<VisionFileset> {
+  if (!cachedVisionFilesetPromise) {
+    cachedVisionFilesetPromise = FilesetResolver.forVisionTasks('/mediapipe/wasm').catch(() =>
+      FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.35/wasm')
+    ).catch((err) => {
+      cachedVisionFilesetPromise = null;
+      throw err;
+    });
+  }
+  return cachedVisionFilesetPromise;
+}
+
 export function defaultFaceMetrics(): FaceMetrics {
   return {
     faceDetected: false,
@@ -334,13 +349,19 @@ export function useVisionSystem({
       try {
         setSystemStatus('initializing');
 
-        let vision;
+        // Temporarily mask AMD `define` only if Monaco has loaded previously so UMD WASM scripts bind cleanly.
+        const win = window as unknown as { define?: { amd?: unknown } };
+        const savedAmd = win.define?.amd;
+        if (win.define && savedAmd !== undefined) {
+          win.define.amd = undefined;
+        }
+        let vision: VisionFileset;
         try {
-          vision = await FilesetResolver.forVisionTasks('/mediapipe/wasm');
-        } catch {
-          vision = await FilesetResolver.forVisionTasks(
-            'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.35/wasm'
-          );
+          vision = await getVisionFileset();
+        } finally {
+          if (win.define && savedAmd !== undefined) {
+            win.define.amd = savedAmd;
+          }
         }
 
         const faceModelPath =

@@ -101,6 +101,7 @@ cd InterTrain
 - Click **Join Interview Room**.
 
 ### 4. Live Multimodal Interview (`LivePracticeView`)
+- **Animated AI Agent Video Stage:** Moderator, Technical Interviewer, and Observer panels play state-synced muted MP4 animations (`idle`, one-shot `speaking`, `processing`, and continuous `observing` until completion) across both the 2×2 Conference view and the Coding Workspace sidebar.
 - **Rounds 1–4 (Adaptive Q&A):** Listen to spoken prompts, speak your answers aloud (or type in the text bar under **Live Transcription**), and watch **WPM**, **fillers**, **pauses**, and **Fluency %** update live.
 - **Speaker Spotlight:** Active speakers expand onto the main stage automatically while keeping the remaining panel tiles visible.
 - **Round 5 (Scratch Code Editor):** Writes into an empty Monaco workspace:

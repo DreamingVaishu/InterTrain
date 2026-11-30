@@ -69,9 +69,24 @@ InterTrain follows a decoupled React + FastAPI client-server architecture combin
 
 ### 2.4 Live Multimodal Interview Room (`LivePracticeView`)
 - **Automatic Speaker Spotlight:** Defaults to a balanced 2×2 panel grid (**Moderator**, **Technical Interviewer**, **Candidate**, **Observer**) and automatically spotlights whoever is currently speaking without hiding the remaining panelists.
-- **Integrated Monaco Workspace:** Switches seamlessly into full IDE mode for Round 5 (or manually via the dock), keeping countdown timer, mute/unmute mic, camera toggle, language selector (`python`, `javascript`, `typescript`, `java`, `cpp`), custom stdin, and **End Session** accessible.
+- **Animated AI Agent Video Panels ([agentVideos.ts](Frontend/src/components/avatar/agentVideos.ts), [AgentAvatarVideo.tsx](Frontend/src/components/avatar/AgentAvatarVideo.tsx), [useAgentVideoManager.ts](Frontend/src/hooks/useAgentVideoManager.ts)):**
+  - All AI panels stream hardware-decoded muted MP4 animations directly from `Frontend/public/avatars/{Interviewer,Moderator,Observer}/` with flicker-free layered crossfades, paused inactive clip buffers, one-shot `speaking` deduplication synced to audio playback, `processing` loops during answer/code evaluation and stage transitions, and continuous `observing` until session completion (`completed`).
+  - **Lifecycle Mapping:** Startup (`starting`) -> Moderator `processing`; Round 1 intro & Round 5 coding intro -> Moderator `speaking`; Candidate answering/coding -> Interviewer/Moderator `idle`, Observer `observing`; Answer evaluation (Rounds 1–3) & code execution/review -> Interviewer `processing`; Round 4 -> Round 5 transition & session wrap-up -> Moderator + Interviewer `processing`; Session ended -> Observer paused.
+- **Integrated Monaco Workspace:** Switches seamlessly into full IDE mode for Round 5 (or manually via the dock), keeping countdown timer, mute/unmute mic, camera toggle, language selector (`python`, `javascript`, `typescript`, `java`, `cpp`), custom stdin, and **End Session** accessible. Monaco loads lazily on demand ([MonacoEditor.tsx](Frontend/src/components/MonacoEditor.tsx)) while MediaPipe caches WASM tasks cleanly ([useVisionSystem.ts](Frontend/src/hooks/useVisionSystem.ts)) to prevent global AMD `define()` loader conflicts.
 - **Voice + Typed Fallback:** Deepgram Nova-3 transcribes spoken answers with filler-word and word-timing telemetry; a typed answer input bar right under **Live Transcription** lets candidates submit answers cleanly even if voice hardware is unavailable or muted.
-- **Preferences Integration:** Honors `enableVoiceSynth` (skipping autoplay when muted while keeping manual Replay + Continue with Microphone) and `autoStartTimer` from [SettingsModal.tsx](Frontend/src/components/SettingsModal.tsx) (`intertrain_preferences`).
+- **Preferences Integration:** Honors `enableVoiceSynth` (skipping autoplay when muted while keeping manual Replay with `forceRestart` + Continue with Microphone) and `autoStartTimer` from [SettingsModal.tsx](Frontend/src/components/SettingsModal.tsx) (`intertrain_preferences`).
+
+#### Verified Avatar MP4 Assets & Playback Reference
+
+| Role | State | Public Path | Resolution / FPS | Duration | Mode | Keyframe Cues |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| **Interviewer** | `idle` | `/avatars/Interviewer/Interviwer_idle.mp4` | `1280×720` · `23.935` | `10.027s` | Loop | `00:00` neutral clasped hands; `00:01–00:03` gentle left tilt + blink; `00:07–00:09` nod & return |
+| **Interviewer** | `speaking` | `/avatars/Interviewer/Interviewer_Speaking.mp4` | `1280×720` · `23.935` | `10.027s` | One-shot | `00:01` left arm lifts; `00:04` peak chest-level explain gesture; `00:07–00:09` lowers back to desk |
+| **Interviewer** | `processing` | `/avatars/Interviewer/Interviwer_Processing.mp4` | `1280×720` · `23.935` | `10.027s` | Loop | `00:02–00:04` peak hand-on-chin thinking pose; `00:05–00:07` types on holographic display; `00:08–00:09` returns centered |
+| **Moderator** | `idle` | `/avatars/Moderator/Moderator_Idle.mp4` | `848×478` · `23.936` | `10.027s` | Loop | `00:01–00:03` left tilt + warm arc eyes; `00:04–00:06` gentle right tilt; `00:07–00:09` re-centers |
+| **Moderator** | `speaking` | `/avatars/Moderator/Moderator_Speaking.mp4` | `848×478` · `23.936` | `10.027s` | One-shot | `00:01–00:03` welcoming host tilt (`^ ^` eyes); `00:04–00:07` conversational shift; `00:08–00:09` settles centered |
+| **Moderator** | `processing` | `/avatars/Moderator/Moderator_Processing.mp4` | `848×478` · `23.936` | `10.027s` | Loop | `00:00–00:03` opening nod; `00:04–00:06` circular scanning irises + active laptop typing; `00:07–00:09` returns smiling |
+| **Observer** | `observing` | `/avatars/Observer/Observer_Observing.mp4` | `1280×720` · `23.935` | `10.027s` | Loop (stops on end) | `00:01–00:03` writes stylus notes on tablet; `00:04–00:06` peak direct check toward candidate; `00:07–00:09` returns to tablet |
 
 ### 2.5 Observable Vision & Speech Fluency Telemetry
 All vision and speech metrics are strictly framed as **observable delivery indicators**, never psychological or emotional diagnoses:
@@ -129,40 +144,48 @@ Connects to `wss://api.deepgram.com/v1/listen` with:
 ## 5. Frontend Structure
 
 ```
-Frontend/src/
-├── assets/                        # Brand logos & backgrounds
-├── components/
-│   ├── Sidebar.tsx                # Resizable navigation rail, searchable Recents, inline rename
-│   ├── RobotAssistant.tsx         # Interactive SVG mascot
-│   ├── MonacoEditor.tsx           # Code editor wrapper
-│   ├── SettingsModal.tsx          # Synced intertrain_preferences modal (voice, timer, rigor)
-│   └── vision/
-│       ├── FaceTrackingOverlay.tsx # 478-point MediaPipe wireframe + iris rings canvas overlay
-│       └── ConfidenceAnalysisBar.tsx # Real-time observable confidence/focus/posture telemetry bar
-├── hooks/
-│   └── useVisionSystem.ts         # Real-time MediaPipe FaceLandmarker & PoseLandmarker hook
-├── services/
-│   ├── liveInterview.ts           # Live interview lifecycle, session fetch & rename API client
-│   └── codeExecution.ts           # Wandbox Run Code & AI code submission API client
-├── utils/
-│   ├── session.ts                 # 19-digit session ID generator & URL sync helpers
-│   ├── speechAnalytics.ts         # WPM, filler words, pauses & fluency computation
-│   ├── historyTitle.ts            # Auto-title generator & custom rename resolver
-│   └── historyTime.ts             # Accurate date, time & duration formatting + sorting
-├── views/
-│   ├── HomeView.tsx               # Dashboard, Quick-Launch mock card, Recent Activity
-│   ├── PracticesView.tsx          # Topic cards & category filtering
-│   ├── InterviewSetupView.tsx     # Camera/Mic/Speaker checks + Quick Checklist + Setup Help modal
-│   ├── LivePracticeView.tsx       # 2x2 Spotlight Conference, IDE workspace, typed fallback, live speech telemetry
-│   ├── AttemptReviewView.tsx      # Scorecards, coding evaluation, speech & vision breakdown, inline rename
-│   ├── HistoryView.tsx            # Merged local + backend session catalog with search, dates, durations & rename
-│   ├── AnalyticsView.tsx          # Chronological progression chart, skill breakdown & domain readiness
-│   ├── BestPracticesView.tsx      # Searchable Help Center, workflow walkthrough & interactive FAQs
-│   ├── ProfileView.tsx            # Persisted candidate profile, resume metadata & synced calibration settings
-│   └── auth/LoginPage.tsx         # Sign-in, Sign-up, OAuth-style entry, recovery hint & Instant Developer Mode
-├── data/mockData.ts               # Seed tracks and descriptive initial attempts
-├── types.ts                       # Shared domain models
-└── App.tsx                        # Root routing, URL state, localStorage migration & rename sync
+Frontend/
+├── public/
+│   ├── avatars/                   # Role-specific MP4 videos (Interviewer/, Moderator/, Observer/)
+│   └── mediapipe/wasm/            # Self-hosted MediaPipe WASM files
+└── src/
+    ├── assets/                    # Brand logos & backgrounds
+    ├── components/
+    │   ├── avatar/
+    │   │   ├── agentVideos.ts     # Exact MP4 paths, state types & animation cue specs
+    │   │   └── AgentAvatarVideo.tsx # Strictly muted flicker-free layered video player
+    │   ├── Sidebar.tsx            # Resizable navigation rail, searchable Recents, inline rename
+    │   ├── RobotAssistant.tsx     # Interactive SVG mascot (non-live cards & guides)
+    │   ├── MonacoEditor.tsx       # Lazy-loaded code editor wrapper with plain-text fallback
+    │   ├── SettingsModal.tsx      # Synced intertrain_preferences modal (voice, timer, rigor)
+    │   └── vision/
+    │       ├── FaceTrackingOverlay.tsx # 478-point MediaPipe wireframe + iris rings canvas overlay
+    │       └── ConfidenceAnalysisBar.tsx # Real-time observable confidence/focus/posture telemetry bar
+    ├── hooks/
+    │   ├── useAgentVideoManager.ts # Centralized AI agent video state & speech lifecycle hook
+    │   └── useVisionSystem.ts     # Real-time MediaPipe FaceLandmarker & PoseLandmarker hook
+    ├── services/
+    │   ├── liveInterview.ts       # Live interview lifecycle, session fetch & rename API client
+    │   └── codeExecution.ts       # Wandbox Run Code & AI code submission API client
+    ├── utils/
+    │   ├── session.ts             # 19-digit session ID generator & URL sync helpers
+    │   ├── speechAnalytics.ts     # WPM, filler words, pauses & fluency computation
+    │   ├── historyTitle.ts        # Auto-title generator & custom rename resolver
+    │   └── historyTime.ts         # Accurate date, time & duration formatting + sorting
+    ├── views/
+    │   ├── HomeView.tsx           # Dashboard, Quick-Launch mock card, Recent Activity
+    │   ├── PracticesView.tsx      # Topic cards & category filtering
+    │   ├── InterviewSetupView.tsx # Camera/Mic/Speaker checks + Quick Checklist + Setup Help modal
+    │   ├── LivePracticeView.tsx   # 2x2 Spotlight Conference with animated MP4 agents, IDE & telemetry
+    │   ├── AttemptReviewView.tsx  # Scorecards, coding evaluation, speech & vision breakdown, inline rename
+    │   ├── HistoryView.tsx        # Merged local + backend session catalog with search, dates, durations & rename
+    │   ├── AnalyticsView.tsx      # Chronological progression chart, skill breakdown & domain readiness
+    │   ├── BestPracticesView.tsx  # Searchable Help Center, workflow walkthrough & interactive FAQs
+    │   ├── ProfileView.tsx        # Persisted candidate profile, resume metadata & synced calibration settings
+    │   └── auth/LoginPage.tsx     # Sign-in, Sign-up, OAuth-style entry, recovery hint & Instant Developer Mode
+    ├── data/mockData.ts           # Seed tracks and descriptive initial attempts
+    ├── types.ts                   # Shared domain models
+    └── App.tsx                    # Root routing, URL state, localStorage migration & rename sync
 ```
 
 ---
