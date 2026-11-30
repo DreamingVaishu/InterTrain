@@ -31,7 +31,7 @@
 | **Real-Time Voice Pipeline + Fallback** | Deepgram Nova-3 WebSocket STT (with filler words and word timings), Deepgram Aura-2 WAV TTS playback, plus an inline typed-answer bar when muted or without a mic. |
 | **MediaPipe Vision & Confidence Telemetry** | Real-time 478-point `FaceLandmarker` wireframe mesh + `PoseLandmarker` posture checks computing observable eye-contact, focus, posture, lighting luminance, and composite Confidence % gauges. |
 | **Speech Pattern & Fluency Analytics** | Live and persisted WPM, filler-word counts/breakdown, pause count/duration (`>= 1.2s`), and fluency scores (`0–100`). |
-| **Scratch Code Editor & Sandbox** | Blank Monaco editor (`starter_code: ""`) with syntax support (`python`, `javascript`, `typescript`, `java`, `cpp`), Wandbox **Run Code**, deterministic test-case **Submit**, and complexity review. |
+| **Scratch Code Editor & Sandbox** | Locally bundled `monaco-editor` (`starter_code: ""`, Vite web workers, fallback editor) supporting `python`, `javascript`, `typescript`, `java` (including `Main.java`), and `cpp`, with Wandbox **Run Code**, concurrent Round 5 test-case **Submit**, pre-Round-5 scratch checks, and complexity review. |
 | **Auto-Named, Editable History & Reports** | Automatically generated topic-specific session titles, synced inline renaming across Sidebar/History/Review/Backend JSON, exact local timestamps, wall-clock duration tracking, and comprehensive reports. |
 | **Hardware Setup & Help Center** | Live camera/lighting/mic/speaker verification (`Quick Checklist`), synced `SettingsModal` & `ProfileView` preferences, and a searchable Help Center & Guides page (`BestPracticesView`). |
 
@@ -42,7 +42,7 @@
 ```mermaid
 graph TD
     Client["React 19 Frontend<br/>(Vite :3000, TypeScript, Tailwind, MediaPipe Vision)"]
-    API["FastAPI Backend<br/>(Uvicorn :8000, WebSocket + REST)"]
+    API["FastAPI Multi-Agent Backend<br/>(Moderator + Interviewer + Observer Orchestrator :8000)"]
     Deepgram["Deepgram Cloud<br/>(Nova-3 STT + Aura-2 TTS)"]
     OpenRouter["OpenRouter API Gateway<br/>(Adaptive Questions, Coding Review, Summary, Title Gen)"]
     Wandbox["Wandbox Sandbox<br/>(Multi-Language Code Execution)"]
@@ -58,7 +58,7 @@ graph TD
 ```
 
 ### Current Scope Notes
-- Dedicated Multi-Agent backend orchestration and Database persistence layers are handled separately by teammates; the current backend coordinates prompts via unified `ask_ai()` calls and persists sessions to disk JSON (`Backend/sections/section_*.json`) and browser `localStorage`.
+- The Multi-Agent backend (`ModeratorAgent`, `TechnicalInterviewerAgent`, `ObserverAgent`, and `MultiAgentOrchestrator` under `Backend/agents/`) is now active; Database persistence remains handled separately by your teammate, with sessions stored cleanly in flat JSON files (`Backend/sections/section_*.json`) and browser `localStorage`.
 
 ---
 

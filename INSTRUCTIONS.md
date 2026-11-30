@@ -69,7 +69,7 @@ cd InterTrain
    ```bash
    uvicorn main:app --host 127.0.0.1 --port 8000 --reload
    ```
-   Verify at `http://127.0.0.1:8000/health` -> `{"status": "ok"}`.
+   Verify at `http://127.0.0.1:8000/health` -> `{"status": "ok", "multi_agent": true}`.
 
 ### Step 3: Frontend (`Frontend/`)
 1. Open a second terminal in `Frontend`:
@@ -104,9 +104,9 @@ cd InterTrain
 - **Animated AI Agent Video Stage:** Moderator, Technical Interviewer, and Observer panels play state-synced muted MP4 animations (`idle`, one-shot `speaking`, `processing`, and continuous `observing` until completion) across both the 2×2 Conference view and the Coding Workspace sidebar.
 - **Rounds 1–4 (Adaptive Q&A):** Listen to spoken prompts, speak your answers aloud (or type in the text bar under **Live Transcription**), and watch **WPM**, **fillers**, **pauses**, and **Fluency %** update live.
 - **Speaker Spotlight:** Active speakers expand onto the main stage automatically while keeping the remaining panel tiles visible.
-- **Round 5 (Scratch Code Editor):** Writes into an empty Monaco workspace:
+- **Round 5 (Scratch Code Editor):** Writes into an empty locally bundled Monaco workspace:
   - Review stdin/stdout expectations under **Sample Input / Output**.
-  - Test with **Run Code**, evaluate all hidden test cases with **Submit**, then explain your solution aloud or via text to generate the final review.
+  - Test custom inputs anytime with **Run Code** (`python`, `javascript`, `typescript`, `java`, `cpp`), run formal Round 5 test suites (or pre-Round-5 scratch checks) with **Submit**, then explain your solution aloud or via text to generate the final review.
   - Timer, Mic toggle, Camera toggle, Language picker, and **End** remain accessible right in the editor bar.
 
 ### 5. Review, Rename & Analytics

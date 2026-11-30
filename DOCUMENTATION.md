@@ -24,11 +24,12 @@ InterTrain follows a decoupled React + FastAPI client-server architecture combin
                          | Audio / REST / Vision  | Transcripts / WAV
                          v                        |
 +------------------------------------------------------------------------+
-|                           FASTAPI BACKEND                              |
+|                     FASTAPI MULTI-AGENT BACKEND                        |
 |                                                                        |
+|  * ModeratorAgent + TechnicalInterviewerAgent + ObserverAgent          |
+|  * Orchestrator Handoffs, Tracing & Agent Status (/api/agents/*)       |
 |  * WebSocket Audio Relay (/ws/live-interview/{section_id})             |
-|  * Interview & Evaluation REST API (/api/live-interview/*)             |
-|  * Code Execution & Review Proxy (/api/run-code, /submit-code)         |
+|  * Interview & Code REST API (/api/live-interview/*, /api/run-code)    |
 |  * Flat JSON Session Store (Backend/sections/section_{id}.json)        |
 |  * Cached TTS Audio Files (Backend/audio/{section_id}_{round}.wav)     |
 +--------+------------------------------+-------------------------+------+
@@ -44,7 +45,7 @@ InterTrain follows a decoupled React + FastAPI client-server architecture combin
 +-------------------+        +--------------------+     +----------------+
 ```
 
-*(Note: Backend AI generation currently runs through OpenRouter `ask_ai()` orchestration and stores sessions as disk JSON + browser `localStorage`; dedicated multi-agent prompt decomposition and database persistence are scheduled next.)*
+*(Note: Multi-Agent orchestration runs via `Backend/agents/` (`ModeratorAgent`, `TechnicalInterviewerAgent`, `ObserverAgent`, and `MultiAgentOrchestrator`); sessions persist locally to `Backend/sections/` + `localStorage` while database persistence is integrated separately by teammates.)*
 
 ---
 
@@ -72,7 +73,7 @@ InterTrain follows a decoupled React + FastAPI client-server architecture combin
 - **Animated AI Agent Video Panels ([agentVideos.ts](Frontend/src/components/avatar/agentVideos.ts), [AgentAvatarVideo.tsx](Frontend/src/components/avatar/AgentAvatarVideo.tsx), [useAgentVideoManager.ts](Frontend/src/hooks/useAgentVideoManager.ts)):**
   - All AI panels stream hardware-decoded muted MP4 animations directly from `Frontend/public/avatars/{Interviewer,Moderator,Observer}/` with flicker-free layered crossfades, paused inactive clip buffers, one-shot `speaking` deduplication synced to audio playback, `processing` loops during answer/code evaluation and stage transitions, and continuous `observing` until session completion (`completed`).
   - **Lifecycle Mapping:** Startup (`starting`) -> Moderator `processing`; Round 1 intro & Round 5 coding intro -> Moderator `speaking`; Candidate answering/coding -> Interviewer/Moderator `idle`, Observer `observing`; Answer evaluation (Rounds 1–3) & code execution/review -> Interviewer `processing`; Round 4 -> Round 5 transition & session wrap-up -> Moderator + Interviewer `processing`; Session ended -> Observer paused.
-- **Integrated Monaco Workspace:** Switches seamlessly into full IDE mode for Round 5 (or manually via the dock), keeping countdown timer, mute/unmute mic, camera toggle, language selector (`python`, `javascript`, `typescript`, `java`, `cpp`), custom stdin, and **End Session** accessible. Monaco loads lazily on demand ([MonacoEditor.tsx](Frontend/src/components/MonacoEditor.tsx)) while MediaPipe caches WASM tasks cleanly ([useVisionSystem.ts](Frontend/src/hooks/useVisionSystem.ts)) to prevent global AMD `define()` loader conflicts.
+- **Integrated Monaco Workspace:** Switches seamlessly into full IDE mode for Round 5 (or manually via the dock), keeping countdown timer, mute/unmute mic, camera toggle, language selector (`python`, `javascript`, `typescript`, `java`, `cpp`), custom stdin, **Run Code**, **Submit**, and **End Session** accessible. Uses locally bundled `monaco-editor` with Vite web workers (`editor.worker`, `ts.worker`) and a resilient `<textarea>` fallback ([MonacoEditor.tsx](Frontend/src/components/MonacoEditor.tsx)) alongside cached MediaPipe WASM initialization ([useVisionSystem.ts](Frontend/src/hooks/useVisionSystem.ts)), avoiding CDN dependencies and global AMD `define()` conflicts. When switching back to Video stage after Round 5 submission, a compact **Code Evaluation** card + **View Code & Tests** shortcut stays visible in the right sidebar.
 - **Voice + Typed Fallback:** Deepgram Nova-3 transcribes spoken answers with filler-word and word-timing telemetry; a typed answer input bar right under **Live Transcription** lets candidates submit answers cleanly even if voice hardware is unavailable or muted.
 - **Preferences Integration:** Honors `enableVoiceSynth` (skipping autoplay when muted while keeping manual Replay with `forceRestart` + Continue with Microphone) and `autoStartTimer` from [SettingsModal.tsx](Frontend/src/components/SettingsModal.tsx) (`intertrain_preferences`).
 
@@ -118,7 +119,8 @@ Connects to `wss://api.deepgram.com/v1/listen` with:
 - Calls OpenRouter `https://openrouter.ai/api/v1/chat/completions` (`OPENROUTER_MODEL`, default `openai/gpt-oss-120b`) asynchronously via `httpx`.
 
 ### 3.4 Wandbox Code Execution
-- Compiles/executes candidate code for `POST /api/run-code` and deterministic test-case checking in `POST /api/live-interview/submit-code`.
+- Compiles/executes candidate code for `POST /api/run-code` and runs Round 5 test cases concurrently (`asyncio.gather`) in `POST /api/live-interview/submit-code` (plus pre-Round-5 scratch submissions with `is_scratch: true`).
+- Normalizes top-level Java `public class` names for Wandbox single-file execution (`prog.java`), ensures trailing stdin newlines and `\r\n` comparison normalization, retries once on transient HTTP 502/503/504 errors, and maps timeouts cleanly to `"error": "timeout"`.
 
 ---
 
@@ -126,13 +128,15 @@ Connects to `wss://api.deepgram.com/v1/listen` with:
 
 | Endpoint | Method | Purpose |
 | :--- | :--- | :--- |
-| `/health` | `GET` | Health check returning `{"status": "ok"}`. |
-| `/api/live-interview/start` | `POST` | Creates `section_{id}.json`, generates Round 1 prompt + TTS WAV, initializes `session_title`. |
-| `/api/live-interview/answer` | `POST` | Saves answer (or Round 5 `code_explanation`), updates topic title fallback, returns next round or coding prompt + TTS WAV. |
-| `/api/live-interview/submit-code` | `POST` | Runs code against test cases on Wandbox, runs AI complexity/quality review, saves results to section JSON. |
-| `/api/live-interview/complete` | `POST` | Saves `vision_analytics` & `speech_analytics`, computes `duration_seconds`, generates `session_title` & final evaluation report. |
+| `/health` | `GET` | Health check returning `{"status": "ok", "multi_agent": true}`. |
+| `/api/agents/status` | `GET` | Returns Multi-Agent architecture metadata and role capabilities (`moderator`, `interviewer`, `observer`). |
+| `/api/live-interview/start` | `POST` | Runs `ModeratorAgent`, creates `section_{id}.json`, generates Round 1 prompt + TTS WAV, initializes `session_title`. |
+| `/api/live-interview/answer` | `POST` | Runs `ObserverAgent` -> `ModeratorAgent` -> `TechnicalInterviewerAgent` (or preserves submitted Round 5 code while saving `code_explanation`). |
+| `/api/live-interview/submit-code` | `POST` | Runs test cases concurrently on Wandbox + `TechnicalInterviewerAgent` code review (also supports pre-Round-5 scratch reviews). |
+| `/api/live-interview/complete` | `POST` | Runs `ObserverAgent` behavioral aggregation + `ModeratorAgent` evaluation, saves telemetry, duration, `session_title`, and `agent_memory`. |
 | `/api/live-interview/sessions` | `GET` | Lists disk sessions with `section_id`, `subject`, `session_title`, `status`, `started_at`, `completed_at`, `duration_seconds`, `overall_score`. |
-| `/api/live-interview/{section_id}` | `GET` | Returns full saved session JSON including rounds, code submission, reviews, and telemetry. |
+| `/api/live-interview/{section_id}` | `GET` | Returns full saved session JSON including rounds, code submission, reviews, telemetry, and `agent_memory`. |
+| `/api/live-interview/{section_id}/agents` | `GET` | Returns per-round `observer_notes` and Multi-Agent `agent_trace` for a section. |
 | `/api/live-interview/{section_id}/title` | `PATCH` / `POST` | Persists a custom renamed `session_title` (`title_is_custom: true`) to disk JSON. |
 | `/api/live-interview/audio/{filename}` | `GET` | Streams cached WAV speech audio. |
 | `/api/run-code` | `POST` | Ad-hoc sandbox execution from the editor **Run Code** button. |
@@ -141,22 +145,35 @@ Connects to `wss://api.deepgram.com/v1/listen` with:
 
 ---
 
-## 5. Frontend Structure
+## 5. Project File Structure
 
 ```
+Backend/
+├── agents/
+│   ├── __init__.py                # Exports MultiAgentOrchestrator & agent roles
+│   ├── llm_client.py              # Shared OpenRouter async client & resilient JSON parser
+│   ├── moderator_agent.py         # Round 1 host, transitions, titles & holistic evaluation
+│   ├── interviewer_agent.py       # Adaptive probing, Round 5 tasks & code critique
+│   ├── observer_agent.py          # Response depth cues, speech fluency & vision summary
+│   └── orchestrator.py            # Multi-agent pipeline coordinator & trace recorder
+├── main.py                        # FastAPI REST + WebSocket backend & Wandbox executor
+├── requirements.txt               # Python runtime dependencies
+├── sections/                      # Local disk session JSON records (pre-database store)
+└── audio/                         # Cached Deepgram Aura-2 WAV speech responses
+
 Frontend/
 ├── public/
 │   ├── avatars/                   # Role-specific MP4 videos (Interviewer/, Moderator/, Observer/)
 │   └── mediapipe/wasm/            # Self-hosted MediaPipe WASM files
 └── src/
-    ├── assets/                    # Brand logos & backgrounds
+    ├── assets/                    # Brand logos & backgrounds (logo.jpg, login.jpg)
     ├── components/
     │   ├── avatar/
     │   │   ├── agentVideos.ts     # Exact MP4 paths, state types & animation cue specs
     │   │   └── AgentAvatarVideo.tsx # Strictly muted flicker-free layered video player
     │   ├── Sidebar.tsx            # Resizable navigation rail, searchable Recents, inline rename
-    │   ├── RobotAssistant.tsx     # Interactive SVG mascot (non-live cards & guides)
-    │   ├── MonacoEditor.tsx       # Lazy-loaded code editor wrapper with plain-text fallback
+    │   ├── RobotAssistant.tsx     # Animated SVG mascot (waving Home greeting, coding laptop & thumbs-up)
+    │   ├── MonacoEditor.tsx       # Locally bundled Monaco editor (Vite workers + textarea fallback)
     │   ├── SettingsModal.tsx      # Synced intertrain_preferences modal (voice, timer, rigor)
     │   └── vision/
     │       ├── FaceTrackingOverlay.tsx # 478-point MediaPipe wireframe + iris rings canvas overlay
