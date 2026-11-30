@@ -139,9 +139,8 @@ export function HomeView({
               <p className="text-slate-500 font-medium text-base mb-1">
                 Welcome back!
               </p>
-              <h1 className="text-3xl sm:text-4xl md:text-5xl font-extrabold text-slate-900 tracking-tight flex items-center gap-3">
-                <span>{displayName}</span>
-                <span className="inline-block animate-bounce text-3xl">👋</span>
+              <h1 className="text-3xl sm:text-4xl md:text-5xl font-extrabold text-slate-900 tracking-tight">
+                {displayName}
               </h1>
               <p className="text-slate-600 text-base md:text-lg mt-3 mb-2 font-normal">
                 Keep practicing. You're getting better every day!
@@ -149,8 +148,8 @@ export function HomeView({
             </div>
 
             {/* Center Robot Mascot Illustration */}
-            <div className="flex-shrink-0 flex items-center justify-center my-2 lg:my-0">
-              <RobotAssistant size={230} className="transform hover:scale-105 transition-transform duration-300" />
+            <div className="flex-shrink-0 flex items-center justify-center my-2 lg:my-0 pl-4">
+              <RobotAssistant size={230} waving={true} className="transform hover:scale-105 transition-transform duration-300" />
             </div>
 
             {/* Right Quote Card Bubble */}

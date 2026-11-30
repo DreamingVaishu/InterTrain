@@ -5,6 +5,7 @@ interface RobotAssistantProps {
   size?: number;
   withLaptop?: boolean;
   thumbsUp?: boolean;
+  waving?: boolean;
 }
 
 export function RobotAssistant({
@@ -12,6 +13,7 @@ export function RobotAssistant({
   size = 260,
   withLaptop = false,
   thumbsUp = false,
+  waving = false,
 }: RobotAssistantProps) {
   return (
     <div
@@ -119,7 +121,7 @@ export function RobotAssistant({
         </g>
 
         {/* --- ROBOT HEAD & EARS --- */}
-        <g id="head">
+        <g id="head" className={withLaptop ? 'animate-robot-head-work' : undefined}>
           {/* Left Ear / Headphone Cup */}
           <g id="left-ear">
             <rect x="36" y="115" width="22" height="60" rx="10" fill="url(#earphonesGrad)" stroke="#94A3B8" strokeWidth="1.5" />
@@ -185,7 +187,11 @@ export function RobotAssistant({
           />
 
           {/* --- FRIENDLY GLOWING BLUE EYES --- */}
-          <g id="eyes" filter="url(#softBlueGlow)">
+          <g
+            id="eyes"
+            filter="url(#softBlueGlow)"
+            className={withLaptop || waving ? 'animate-robot-blink' : undefined}
+          >
             {/* Left Eye - Arching Happy Eye */}
             <path
               d="M104 148 C104 133, 136 133, 136 148 C136 153, 104 153, 104 148 Z"
@@ -222,8 +228,82 @@ export function RobotAssistant({
         {/* --- OPTIONAL LAPTOP IN FRONT OF ROBOT --- */}
         {withLaptop && (
           <g id="laptop-group" transform="translate(0, 20)">
+            {/* Floating holographic code glyphs rising gently above the laptop */}
+            <g className="animate-robot-code-float-1" filter="url(#softBlueGlow)">
+              <text
+                x="96"
+                y="224"
+                fill="#0284C7"
+                fontSize="11"
+                fontWeight="bold"
+                fontFamily="monospace"
+              >
+                &lt;/&gt;
+              </text>
+            </g>
+            <g className="animate-robot-code-float-2" filter="url(#softBlueGlow)">
+              <text
+                x="208"
+                y="224"
+                fill="#2563EB"
+                fontSize="11"
+                fontWeight="bold"
+                fontFamily="monospace"
+              >
+                {'{ }'}
+              </text>
+            </g>
+
             {/* Soft shadow underneath laptop */}
             <ellipse cx="160" cy="305" rx="100" ry="12" fill="#000000" opacity="0.2" filter="url(#softBlueGlow)" />
+
+            {/* Subtle cyan screen-glow halo behind laptop */}
+            <ellipse cx="160" cy="242" rx="64" ry="8" fill="#38BDF8" opacity="0.24" filter="url(#softBlueGlow)" />
+
+            {/* Connected white-and-blue robot forearms reaching onto keyboard */}
+            <path
+              d="M65 256 Q62 276 78 286"
+              stroke="#CBD5E1"
+              strokeWidth="12"
+              strokeLinecap="round"
+              fill="none"
+            />
+            <path
+              d="M65 256 Q62 276 78 286"
+              stroke="#FFFFFF"
+              strokeWidth="9"
+              strokeLinecap="round"
+              fill="none"
+            />
+            <path
+              d="M65 256 Q62 276 78 286"
+              stroke="#2563EB"
+              strokeWidth="3.5"
+              strokeLinecap="round"
+              fill="none"
+            />
+
+            <path
+              d="M255 256 Q258 276 242 286"
+              stroke="#CBD5E1"
+              strokeWidth="12"
+              strokeLinecap="round"
+              fill="none"
+            />
+            <path
+              d="M255 256 Q258 276 242 286"
+              stroke="#FFFFFF"
+              strokeWidth="9"
+              strokeLinecap="round"
+              fill="none"
+            />
+            <path
+              d="M255 256 Q258 276 242 286"
+              stroke="#2563EB"
+              strokeWidth="3.5"
+              strokeLinecap="round"
+              fill="none"
+            />
 
             {/* Laptop Base / Bottom edge */}
             <path
@@ -239,6 +319,18 @@ export function RobotAssistant({
               fill="url(#visorDarkGrad)"
               stroke="#475569"
               strokeWidth="1.8"
+            />
+
+            {/* Glowing screen rim line */}
+            <line
+              x1="98"
+              y1="241.5"
+              x2="222"
+              y2="241.5"
+              stroke="#38BDF8"
+              strokeWidth="1.5"
+              opacity="0.7"
+              filter="url(#softBlueGlow)"
             />
 
             {/* Subtle Metallic Highlight on Lid */}
@@ -275,14 +367,18 @@ export function RobotAssistant({
               </text>
             </g>
 
-            {/* Robot Hands on the sides / typing */}
-            {/* Left Hand */}
-            <ellipse cx="78" cy="285" rx="12" ry="8" fill="#F1F5F9" stroke="#94A3B8" strokeWidth="1.5" transform="rotate(-15 78 285)" />
-            <circle cx="78" cy="285" r="4" fill="#38BDF8" opacity="0.6" />
+            {/* Animated Typing Robot Hands */}
+            {/* Left Typing Hand */}
+            <g className="animate-robot-type-left">
+              <ellipse cx="82" cy="286" rx="12" ry="8" fill="#F1F5F9" stroke="#94A3B8" strokeWidth="1.5" transform="rotate(-15 82 286)" />
+              <circle cx="82" cy="286" r="4" fill="#38BDF8" opacity="0.85" filter="url(#softBlueGlow)" />
+            </g>
 
-            {/* Right Hand */}
-            <ellipse cx="242" cy="285" rx="12" ry="8" fill="#F1F5F9" stroke="#94A3B8" strokeWidth="1.5" transform="rotate(15 242 285)" />
-            <circle cx="242" cy="285" r="4" fill="#38BDF8" opacity="0.6" />
+            {/* Right Typing Hand */}
+            <g className="animate-robot-type-right">
+              <ellipse cx="238" cy="286" rx="12" ry="8" fill="#F1F5F9" stroke="#94A3B8" strokeWidth="1.5" transform="rotate(15 238 286)" />
+              <circle cx="238" cy="286" r="4" fill="#38BDF8" opacity="0.85" filter="url(#softBlueGlow)" />
+            </g>
           </g>
         )}
 
@@ -325,6 +421,112 @@ export function RobotAssistant({
               {/* Glowing blue accent on thumb */}
               <circle cx="3" cy="-18" r="2.5" fill="#38BDF8" filter="url(#softBlueGlow)" />
             </g>
+          </g>
+        )}
+
+        {/* --- OPTIONAL WAVING GREETING ARM --- */}
+        {waving && (
+          <g id="waving-arm">
+            {/* Upper arm extending from left shoulder socket (62, 272) to elbow (20, 236) */}
+            <path
+              d="M62 272 Q38 260 20 236"
+              stroke="#CBD5E1"
+              strokeWidth="18"
+              strokeLinecap="round"
+              fill="none"
+            />
+            <path
+              d="M62 272 Q38 260 20 236"
+              stroke="#F8FAFC"
+              strokeWidth="14"
+              strokeLinecap="round"
+              fill="none"
+            />
+            <path
+              d="M62 272 Q38 260 20 236"
+              stroke="#2563EB"
+              strokeWidth="6.5"
+              strokeLinecap="round"
+              fill="none"
+            />
+
+            {/* Animated forearm + open palm pivoting naturally at the elbow */}
+            <g className="animate-robot-wave">
+              {/* Forearm from elbow (20, 236) to wrist (10, 180) */}
+              <path
+                d="M20 236 Q10 208 10 180"
+                stroke="#CBD5E1"
+                strokeWidth="17"
+                strokeLinecap="round"
+                fill="none"
+              />
+              <path
+                d="M20 236 Q10 208 10 180"
+                stroke="#FFFFFF"
+                strokeWidth="13.5"
+                strokeLinecap="round"
+                fill="none"
+              />
+              <path
+                d="M20 236 Q10 208 10 180"
+                stroke="#2563EB"
+                strokeWidth="6"
+                strokeLinecap="round"
+                fill="none"
+              />
+
+              {/* Wrist Cuff */}
+              <rect
+                x="1"
+                y="174"
+                width="18"
+                height="7"
+                rx="3.5"
+                fill="#0B111E"
+                stroke="#94A3B8"
+                strokeWidth="1.2"
+              />
+
+              {/* Articulated Waving Robotic Hand centered around (10, 158) */}
+              <g transform="translate(10, 156)">
+                {/* Fingers (pinky -> index) */}
+                <rect x="-12" y="-16" width="5.2" height="14" rx="2.6" fill="url(#headWhiteGrad)" stroke="#94A3B8" strokeWidth="1.3" transform="rotate(-10 -9 -9)" />
+                <rect x="-6" y="-21" width="5.5" height="18" rx="2.75" fill="url(#headWhiteGrad)" stroke="#94A3B8" strokeWidth="1.3" transform="rotate(-3 -3 -12)" />
+                <rect x="0.5" y="-22" width="5.5" height="19" rx="2.75" fill="url(#headWhiteGrad)" stroke="#94A3B8" strokeWidth="1.3" transform="rotate(3 3 -12)" />
+                <rect x="7" y="-17" width="5.2" height="15" rx="2.6" fill="url(#headWhiteGrad)" stroke="#94A3B8" strokeWidth="1.3" transform="rotate(10 9 -9)" />
+                {/* Thumb */}
+                <rect x="9.5" y="-4" width="12" height="5.5" rx="2.75" fill="url(#headWhiteGrad)" stroke="#94A3B8" strokeWidth="1.3" transform="rotate(-32 10 -1)" />
+
+                {/* Palm */}
+                <rect x="-11.5" y="-7" width="23" height="22" rx="9" fill="url(#headWhiteGrad)" stroke="#94A3B8" strokeWidth="1.6" />
+                {/* Glowing cyan palm core */}
+                <circle cx="0" cy="4" r="4.5" fill="#0B111E" />
+                <circle cx="0" cy="4" r="3" fill="#38BDF8" filter="url(#softBlueGlow)" />
+
+                {/* Subtle cyan wave motion arcs */}
+                <g className="animate-robot-wave-arcs" filter="url(#softBlueGlow)">
+                  <path
+                    d="M-19 -14 Q-22 -22 -14 -27"
+                    stroke="#38BDF8"
+                    strokeWidth="2.2"
+                    strokeLinecap="round"
+                    fill="none"
+                  />
+                  <path
+                    d="M-24 -10 Q-28 -22 -18 -31"
+                    stroke="#38BDF8"
+                    strokeWidth="1.8"
+                    strokeLinecap="round"
+                    fill="none"
+                    opacity="0.7"
+                  />
+                </g>
+              </g>
+            </g>
+
+            {/* Glowing elbow joint */}
+            <circle cx="20" cy="236" r="7.5" fill="#0B111E" stroke="#38BDF8" strokeWidth="2" />
+            <circle cx="20" cy="236" r="2.8" fill="#38BDF8" />
           </g>
         )}
       </svg>

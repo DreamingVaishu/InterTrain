@@ -276,7 +276,7 @@ export function PracticesView({
             </div>
 
             {/* Center / Right Robot with Laptop & Motivational Badges */}
-            <div className="relative flex items-center justify-center my-2 lg:my-0">
+            <div className="relative flex items-center justify-center my-2 lg:my-0 sm:pr-20">
               <RobotAssistant
                 size={240}
                 withLaptop={true}
@@ -294,7 +294,7 @@ export function PracticesView({
               </div>
 
               {/* Right Stylized Slogan */}
-              <div className="hidden sm:block absolute -bottom-2 -right-8 z-20 select-none">
+              <div className="hidden sm:block absolute bottom-2 right-0 z-20 select-none text-right">
                 <p className="text-sm font-serif italic text-blue-900 leading-tight">
                   Small Steps
                 </p>
